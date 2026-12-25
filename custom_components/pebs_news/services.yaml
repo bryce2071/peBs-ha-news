@@ -129,14 +129,14 @@ umkreis:
         number:
           min: -90
           max: 90
-          step: 0.0001
+          step: any
           mode: box
     lon:
       selector:
         number:
           min: -180
           max: 180
-          step: 0.0001
+          step: any
           mode: box
     name:
       selector:
