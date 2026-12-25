@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.0.3";
+const VERSION = "1.1.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1777,7 +1777,7 @@ class PebsNewsKarte extends HTMLElement {
       ${hand.map(quelle).join("")}<div class="reihe" data-form>${feld("link", "", "Webseite, z. B. ka-news.de", `type="url" aria-label="Webseite hinzufügen"`)}<button type="button" class="knopf klein" data-haupt data-aktion="quelle-neu">Hinzufügen</button></div>
       ${gefunden.length ? `<details ${offen("gefunden")}><summary>${zahl(gefunden.length)} selbst gefundene ${gefunden.length === 1 ? "Quelle" : "Quellen"}</summary>${gefunden.map(quelle).join("")}</details>` : ""}
       ${d.aus.length ? `<h4>Ausgeblendete Seiten</h4>${d.aus.map((s) => `<div class="eintrag"><span><b>${esc(s)}</b></span><button type="button" class="knopf flach klein" data-aktion="seite-an" data-seite="${esc(s)}">Wieder zeigen</button></div>`).join("")}` : ""}
-      <details ${offen("ausgelassen")}><summary>Was nicht gezeigt wird</summary><ul><li>${zahl(a.bezahl)} Bezahlartikel${a.bezahl_bei.length ? `: ${a.bezahl_bei.map(([s, n]) => `${esc(s)} (${zahl(n)})`).join(", ")}` : ""}</li><li>${zahl(a.kurz)} ohne ganzen lesbaren Text (z. B. nur ein Video)</li><li>${zahl(a.gesperrt)} nicht abrufbar oder von der Seite nicht erlaubt</li><li>${zahl(a.fremd)} passten weder zum Umkreis noch zu einem Suchwort</li><li>${zahl(a.gefiltert)} durch deine Wörter ausgeschlossen</li></ul></details></section>`;
+      <details ${offen("ausgelassen")}><summary>Was nicht gezeigt wird</summary><ul><li>${zahl(a.bezahl)} Bezahlartikel${a.bezahl_bei.length ? `: ${a.bezahl_bei.map(([s, n]) => `${esc(s)} (${zahl(n)})`).join(", ")}` : ""}</li><li>${zahl(a.kurz)} ohne ganzen lesbaren Text (z. B. nur ein Video)</li><li>${zahl(a.gesperrt)} nicht abrufbar oder von der Seite nicht erlaubt</li><li>${zahl(a.fremd)} passten weder zum Umkreis noch zu einem Suchwort</li><li>${zahl(a.sprache)} nicht auf Deutsch</li><li>${zahl(a.gefiltert)} durch deine Wörter ausgeschlossen</li></ul></details></section>`;
     const mehr = `<section><h3><ha-icon icon="mdi:tune"></ha-icon> Suche</h3><div class="kasten" data-form><label>Neu suchen alle … Minuten (mindestens 30)${feld("minuten", e.minuten, "60", `type="number" min="30" max="1440"`)}</label><label>Artikel behalten … Tage (1 bis 30)${feld("tage", e.tage, "7", `type="number" min="1" max="30"`)}</label>
       <button type="button" class="knopf klein" data-haupt data-aktion="suche-speichern">Speichern</button></div>
       <label class="haken"><input type="checkbox" data-sofort="kurze"${e.kurze ? " checked" : ""}> Auch Artikel zeigen, von denen hier nur ein Auszug lesbar ist</label></section>`;
@@ -1804,6 +1804,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Finden bei „Lokalnews“</b> schränkt ein: Aus dem Umkreis kommen dann nur noch Artikel mit einem dieser Wörter. Ohne solchen Eintrag kommen alle.",
       "<b>Der Umkreis</b> ist davon unabhängig: Er zeigt alles, worin es um einen Ort in diesem Abstand vom Mittelpunkt geht. Der Abstand gilt bis zur Ortsmitte.",
       "<b>Mehrdeutige Orte</b> wie Bühl oder Steinbach zählen nur, wenn im Artikel noch ein anderer Ort der Gegend vorkommt.",
+      "<b>Nur Deutsch:</b> Artikel in anderen Sprachen werden weggelassen, zum Beispiel französische aus dem Elsass. Deutsche Artikel über Orte dort bleiben.",
       "<b>Bezahlartikel</b> werden erkannt und weggelassen. Rutscht einer durch, kannst du die Seite im Artikel ausblenden.",
       "<b>Nicht alles im Internet</b> ist auffindbar: Gezeigt wird, was die Nachrichtensuche kennt und was deine Quellen melden. Fehlt eine Seite, trag sie unter „Quellen“ ein.",
     ]) + teil("technik", "mdi:shield-check-outline", "Datenschutz und Automationen", [

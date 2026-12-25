@@ -73,3 +73,13 @@ def test_nichts_im_heimnetz():
     for u in ("http://192.168.1.1/", "http://localhost/", "http://homeassistant.local/", "http://[::1]/", "http://fritz.box/", "ftp://a.example/", "http://nas/", "https://a.example:8123/", "http://127.1/", "https://u:p@a.example/"):
         assert not logik.oeffentlich(u), u
     assert logik.oeffentlich("https://www.swr.de/x")
+
+
+def test_nur_deutsch():
+    d = logik.deutsch
+    assert d("Baustelle in der Ortsmitte", "", "Die Straße ist bis Freitag gesperrt. " * 8)
+    assert d("Straßburg: Markt eröffnet", "", "Der Markt in Straßburg wurde am Freitag eröffnet. „C'est la vie“, sagte eine Besucherin, die mit dem Zug gekommen war und nicht lange blieb.")
+    assert not d("Tarifs municipaux à Bischheim", "", "Le conseil municipal a voté les tarifs pour la nouvelle année et la plupart des prestations restent stables. " * 4)
+    assert not d("EV Battery Recycling", "", "Europe expands the capacity for used batteries and the industry is growing with new plants in Karlsruhe. " * 4)
+    assert not d("Vente appartement 3 pièces", "à Bischheim", "Appartement dans une résidence avec balcon")
+    assert d("Unfall Sinzheim", "", "") and d("BVB-Sieg", "Tore: Beier, Guirassy", "")

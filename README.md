@@ -11,6 +11,7 @@ Nachrichten in Home Assistant, die wirklich interessieren: zu eigenen Suchwörte
 - **Kategorien:** Polizei, Sport, Politik, Verkehr, Wirtschaft, Kultur, Wetter, Gesundheit; einzelne lassen sich ganz ausblenden
 - **Neu und gelesen:** Zahl der neuen Artikel gesamt, je Bereich, Kategorie und Gruppe; „Alle gelesen“ für die Auswahl oder nur für eine Gruppe, 10 Minuten lang rückgängig zu machen
 - **Sortieren** nach Datum oder neue oben, **gruppieren** nach Tag oder Kategorie, suchen, merken
+- **Nur deutschsprachige Artikel**, auch wenn der Umkreis über die Grenze reicht
 - **Doppelte Meldungen** erscheinen nur einmal, die anderen Seiten stehen im Artikel
 
 ## Einrichten

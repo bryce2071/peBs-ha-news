@@ -215,6 +215,31 @@ def einordnen(regeln: list[dict[str, Any]], umkreis: Umkreis | None, titel: str,
     return orte, themen, passte and not (orte or themen)
 
 
+# ------------------------------------------------------------------ Sprache
+
+# Häufige kleine Wörter; „die“, „des“, „in“ und andere, die es in mehreren Sprachen gibt, fehlen absichtlich
+_KLEINE = {
+    "de": "der das und ist nicht mit von den dem ein eine einen einem einer zu zum zur auf für sich auch werden wurde wird sind war aus bei nach "
+          "über als wie im am vom noch nur aber oder dass sie er wir ich haben hat bis vor durch gegen",
+    "en": "the and of to is that for with was are on this by from have has it be at not which their will",
+    "fr": "le la les et du une est pour dans que qui sur au aux avec par ce cette sont pas plus ses sa il elle",
+    "es": "el los las y una es para con por su como más pero fue sus al",
+    "it": "il gli e di che è per una con sono della nel alla dei non più",
+    "nl": "het een van en is dat niet met voor zijn op te door ook wordt",
+}
+_KLEINE_WORTE = {k: frozenset(v.split()) for k, v in _KLEINE.items()}
+
+
+def deutsch(titel: str, teaser: str, text: str) -> bool:
+    """Ist der Artikel auf Deutsch? Gezählt werden kleine Wörter; ein paar fremdsprachige Zitate stören nicht."""
+    w = re.findall(r"[a-zà-öø-ÿ]+", f"{titel} {teaser} {text}"[:12000].casefold())
+    treffer = {k: sum(x in v for x in w) for k, v in _KLEINE_WORTE.items()}
+    fremd = max(n for k, n in treffer.items() if k != "de")
+    if len(w) < 25:  # zu wenig Text für eine sichere Aussage: nur bei klaren Anzeichen weglassen
+        return treffer["de"] >= fremd
+    return treffer["de"] > fremd and treffer["de"] >= len(w) * 0.06
+
+
 # ------------------------------------------------------------------ Kategorie, Doppelte
 
 

@@ -39,7 +39,7 @@ from .netz import Netz, NetzFehler
 
 _LOGGER = logging.getLogger(__name__)
 
-GRUENDE = ("bezahl", "kurz", "gesperrt", "fremd", "gefiltert", "alt")
+GRUENDE = ("bezahl", "kurz", "gesperrt", "fremd", "gefiltert", "sprache", "alt")
 
 
 def _vorgabe() -> dict[str, Any]:
@@ -92,7 +92,8 @@ class NewsKern:
                 if q["von"] == "hand" or q["url"].rsplit("/", 1)[-1].count("-") < 4:
                     einmal.setdefault(q["url"], q)
             neu["quellen"] = list(einmal.values())
-            neu["artikel"] = {k: a for k, a in neu["artikel"].items() if a["gemerkt"] or a["titel"].casefold() != a["quelle"].casefold()}
+            neu["artikel"] = {k: a for k, a in neu["artikel"].items() if a["gemerkt"]
+                              or a["titel"].casefold() != a["quelle"].casefold() and _ist_deutsch(a)}
             self.daten = neu
         self._umkreis_bauen()
 
@@ -325,6 +326,8 @@ class NewsKern:
              "datum": min(datum, jetzt).isoformat(timespec="seconds"), "dazu": jetzt.isoformat(timespec="seconds"),
              "text": s["text"][:400], "ganz": s["stand"] == "ok", "gelesen": False, "gemerkt": False, "auch": []}
         weg = await self.hass.async_add_executor_job(self._zuordnen, a)
+        if not weg and not await self.hass.async_add_executor_job(_ist_deutsch, a):
+            weg = "sprache"
         grund = (weg if weg else "bezahl" if s["stand"] == "bezahl" else "alt" if datum < grenze
                  else "kurz" if s["stand"] == "kurz" and not self.daten["einstellungen"]["kurze"] else "")
         if grund:
@@ -582,6 +585,10 @@ class NewsKern:
                 q["an"] = _wahr(d["an"])
         self._speichern(bald=True)
         return {"ausgeblendet": self.daten["aus"]}
+
+
+def _ist_deutsch(a: dict[str, Any]) -> bool:
+    return logik.deutsch(a["titel"], a["teaser"], " ".join(t for _, t in a["text"]))
 
 
 def _sicheres_bild(url: str) -> str:
