@@ -1,0 +1,224 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs News",
+        "description": "Themen und Umkreis stellst du danach in der Karte ein."
+      }
+    },
+    "abort": {
+      "already_configured": "Ist schon eingerichtet.",
+      "single_instance_allowed": "Ist schon eingerichtet."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ungelesen": {
+        "name": "Ungelesene Artikel",
+        "unit_of_measurement": "Artikel"
+      }
+    },
+    "button": {
+      "aktualisieren": {
+        "name": "Aktualisieren"
+      }
+    }
+  },
+  "services": {
+    "aktualisieren": {
+      "name": "Jetzt suchen",
+      "description": "Sucht sofort nach neuen Artikeln.",
+      "fields": {}
+    },
+    "artikel_aendern": {
+      "name": "Artikel ändern",
+      "description": "Markiert einen Artikel als gelesen, wieder neu oder gemerkt.",
+      "fields": {
+        "artikel": {
+          "name": "Artikel",
+          "description": "Kennung des Artikels."
+        },
+        "gelesen": {
+          "name": "Gelesen",
+          "description": "Aus: wieder neu."
+        },
+        "gemerkt": {
+          "name": "Gemerkt",
+          "description": "Dauerhaft aufbewahren."
+        }
+      }
+    },
+    "alle_gelesen": {
+      "name": "Alle gelesen",
+      "description": "Markiert alle neuen Artikel als gelesen oder macht das rückgängig.",
+      "fields": {
+        "artikel": {
+          "name": "Artikel",
+          "description": "Kennungen, durch Komma getrennt. Leer: alle."
+        },
+        "rueckgaengig": {
+          "name": "Rückgängig",
+          "description": "Das letzte Markieren zurücknehmen."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Einstellungen",
+      "description": "Ändert Suchabstand, Aufbewahrung und Kategorien.",
+      "fields": {
+        "minuten": {
+          "name": "Minuten",
+          "description": "Abstand zwischen zwei Suchen."
+        },
+        "tage": {
+          "name": "Tage",
+          "description": "So lange bleiben Artikel."
+        },
+        "kurze": {
+          "name": "Auch Auszüge",
+          "description": "Auch Artikel zeigen, von denen nur ein Auszug lesbar ist."
+        },
+        "ohne_kategorien": {
+          "name": "Ohne Kategorien",
+          "description": "Ausgeblendete Kategorien, durch Komma getrennt."
+        }
+      }
+    },
+    "quelle_hinzufuegen": {
+      "name": "Quelle hinzufügen",
+      "description": "Liest die Nachrichten einer Webseite direkt mit.",
+      "fields": {
+        "link": {
+          "name": "Webseite",
+          "description": "Adresse der Webseite oder ihres Feeds."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Leer: Adresse der Webseite."
+        }
+      }
+    },
+    "quelle_aendern": {
+      "name": "Quelle ändern",
+      "description": "Schaltet eine Quelle an oder aus, entfernt sie oder blendet eine Webseite aus.",
+      "fields": {
+        "quelle": {
+          "name": "Quelle",
+          "description": "Kennung der Quelle."
+        },
+        "an": {
+          "name": "An",
+          "description": "Diese Quelle lesen."
+        },
+        "entfernen": {
+          "name": "Entfernen",
+          "description": "Quelle löschen."
+        },
+        "seite": {
+          "name": "Webseite",
+          "description": "Deren Artikel aus- oder einblenden."
+        },
+        "ausblenden": {
+          "name": "Ausblenden",
+          "description": "Aus: wieder zeigen."
+        }
+      }
+    },
+    "thema_anlegen": {
+      "name": "Wörter hinzufügen",
+      "description": "Sucht ab jetzt nach Wörtern oder schließt sie aus.",
+      "fields": {
+        "worte": {
+          "name": "Suchwörter",
+          "description": "Durch Komma getrennt, eines genügt."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Leer: erstes Suchwort."
+        },
+        "ausschliessen": {
+          "name": "Ausschließen",
+          "description": "An: Artikel mit diesen Wörtern weglassen. Aus: danach suchen."
+        },
+        "lokal": {
+          "name": "Lokalnews",
+          "description": "Gilt für Nachrichten im Umkreis."
+        },
+        "allgemein": {
+          "name": "News allgemein",
+          "description": "Gilt für alle übrigen Nachrichten."
+        }
+      }
+    },
+    "thema_aendern": {
+      "name": "Wörter ändern",
+      "description": "Ändert Suchwörter oder Namen eines Eintrags.",
+      "fields": {
+        "thema": {
+          "name": "Eintrag",
+          "description": "Kennung oder Name."
+        },
+        "worte": {
+          "name": "Suchwörter",
+          "description": "Durch Komma getrennt, eines genügt."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Neuer Name."
+        },
+        "ausschliessen": {
+          "name": "Ausschließen",
+          "description": "An: Artikel mit diesen Wörtern weglassen. Aus: danach suchen."
+        },
+        "lokal": {
+          "name": "Lokalnews",
+          "description": "Gilt für Nachrichten im Umkreis."
+        },
+        "allgemein": {
+          "name": "News allgemein",
+          "description": "Gilt für alle übrigen Nachrichten."
+        }
+      }
+    },
+    "thema_entfernen": {
+      "name": "Wörter entfernen",
+      "description": "Löscht einen Eintrag der Wortliste.",
+      "fields": {
+        "thema": {
+          "name": "Eintrag",
+          "description": "Kennung oder Name."
+        }
+      }
+    },
+    "umkreis": {
+      "name": "Umkreis",
+      "description": "Stellt Mittelpunkt und Umkreis für die örtlichen Nachrichten ein.",
+      "fields": {
+        "an": {
+          "name": "An",
+          "description": "Alle Nachrichten im Umkreis zeigen."
+        },
+        "radius": {
+          "name": "Kilometer",
+          "description": "Umkreis um den Mittelpunkt."
+        },
+        "lat": {
+          "name": "Breitengrad",
+          "description": "Mittelpunkt."
+        },
+        "lon": {
+          "name": "Längengrad",
+          "description": "Mittelpunkt."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Mittelpunkts."
+        },
+        "zuhause": {
+          "name": "Zuhause",
+          "description": "Den Standort von Home Assistant nehmen."
+        }
+      }
+    }
+  }
+}

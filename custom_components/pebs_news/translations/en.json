@@ -1,0 +1,224 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs News",
+        "description": "Set up topics and radius in the card afterwards."
+      }
+    },
+    "abort": {
+      "already_configured": "Already configured.",
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ungelesen": {
+        "name": "Unread articles",
+        "unit_of_measurement": "articles"
+      }
+    },
+    "button": {
+      "aktualisieren": {
+        "name": "Refresh"
+      }
+    }
+  },
+  "services": {
+    "aktualisieren": {
+      "name": "Search now",
+      "description": "Looks for new articles right away.",
+      "fields": {}
+    },
+    "artikel_aendern": {
+      "name": "Change article",
+      "description": "Marks an article as read, new again or kept.",
+      "fields": {
+        "artikel": {
+          "name": "Article",
+          "description": "ID of the article."
+        },
+        "gelesen": {
+          "name": "Read",
+          "description": "Off: new again."
+        },
+        "gemerkt": {
+          "name": "Kept",
+          "description": "Keep permanently."
+        }
+      }
+    },
+    "alle_gelesen": {
+      "name": "Mark all as read",
+      "description": "Marks all new articles as read, or undoes that.",
+      "fields": {
+        "artikel": {
+          "name": "Articles",
+          "description": "IDs separated by commas. Empty: all."
+        },
+        "rueckgaengig": {
+          "name": "Undo",
+          "description": "Take back the last marking."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Settings",
+      "description": "Changes search interval, retention and categories.",
+      "fields": {
+        "minuten": {
+          "name": "Minutes",
+          "description": "Time between two searches."
+        },
+        "tage": {
+          "name": "Days",
+          "description": "How long articles are kept."
+        },
+        "kurze": {
+          "name": "Excerpts too",
+          "description": "Also show articles of which only an excerpt is readable."
+        },
+        "ohne_kategorien": {
+          "name": "Hidden categories",
+          "description": "Categories to hide, separated by commas."
+        }
+      }
+    },
+    "quelle_hinzufuegen": {
+      "name": "Add source",
+      "description": "Reads the news of a website directly.",
+      "fields": {
+        "link": {
+          "name": "Website",
+          "description": "Address of the website or its feed."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Empty: address of the website."
+        }
+      }
+    },
+    "quelle_aendern": {
+      "name": "Change source",
+      "description": "Turns a source on or off, removes it or hides a website.",
+      "fields": {
+        "quelle": {
+          "name": "Source",
+          "description": "ID of the source."
+        },
+        "an": {
+          "name": "On",
+          "description": "Read this source."
+        },
+        "entfernen": {
+          "name": "Remove",
+          "description": "Delete the source."
+        },
+        "seite": {
+          "name": "Website",
+          "description": "Hide or show its articles."
+        },
+        "ausblenden": {
+          "name": "Hide",
+          "description": "Off: show again."
+        }
+      }
+    },
+    "thema_anlegen": {
+      "name": "Add words",
+      "description": "Searches for words from now on or excludes them.",
+      "fields": {
+        "worte": {
+          "name": "Keywords",
+          "description": "Separated by commas, one is enough."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Empty: first keyword."
+        },
+        "ausschliessen": {
+          "name": "Exclude",
+          "description": "On: leave out articles with these words. Off: search for them."
+        },
+        "lokal": {
+          "name": "Local news",
+          "description": "Applies to news within the radius."
+        },
+        "allgemein": {
+          "name": "General news",
+          "description": "Applies to all other news."
+        }
+      }
+    },
+    "thema_aendern": {
+      "name": "Change words",
+      "description": "Changes keywords or name of an entry.",
+      "fields": {
+        "thema": {
+          "name": "Entry",
+          "description": "ID or name."
+        },
+        "worte": {
+          "name": "Keywords",
+          "description": "Separated by commas, one is enough."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New name."
+        },
+        "ausschliessen": {
+          "name": "Exclude",
+          "description": "On: leave out articles with these words. Off: search for them."
+        },
+        "lokal": {
+          "name": "Local news",
+          "description": "Applies to news within the radius."
+        },
+        "allgemein": {
+          "name": "General news",
+          "description": "Applies to all other news."
+        }
+      }
+    },
+    "thema_entfernen": {
+      "name": "Remove words",
+      "description": "Deletes an entry of the word list.",
+      "fields": {
+        "thema": {
+          "name": "Entry",
+          "description": "ID or name."
+        }
+      }
+    },
+    "umkreis": {
+      "name": "Radius",
+      "description": "Sets center and radius for the local news.",
+      "fields": {
+        "an": {
+          "name": "On",
+          "description": "Show all news within the radius."
+        },
+        "radius": {
+          "name": "Kilometers",
+          "description": "Radius around the center."
+        },
+        "lat": {
+          "name": "Latitude",
+          "description": "Center."
+        },
+        "lon": {
+          "name": "Longitude",
+          "description": "Center."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the center."
+        },
+        "zuhause": {
+          "name": "Home",
+          "description": "Use the location of Home Assistant."
+        }
+      }
+    }
+  }
+}

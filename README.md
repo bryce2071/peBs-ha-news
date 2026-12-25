@@ -1,0 +1,40 @@
+# peBs News
+
+Nachrichten in Home Assistant, die wirklich interessieren: zu eigenen Suchwörtern von überall und dazu alle Nachrichten aus dem Umkreis. Der ganze Artikel steht direkt im Dashboard. Bezahlartikel werden weggelassen.
+
+## Was die Karte kann
+
+- **News allgemein:** beliebige Suchwörter, jedes mit eigenem Knopf und eigener Zahl neuer Artikel
+- **Lokalnews:** alles aus dem Umkreis von 0,5 bis 60 km um das Zuhause oder einen anderen Punkt, unabhängig von den Suchwörtern
+- **Wörter finden oder ausschließen:** getrennt für Lokalnews und News allgemein
+- **Ganzer Artikel** zum Aufklappen, mit Quelle als Link und Datum des Artikels
+- **Kategorien:** Polizei, Sport, Politik, Verkehr, Wirtschaft, Kultur, Wetter, Gesundheit; einzelne lassen sich ganz ausblenden
+- **Neu und gelesen:** Zahl der neuen Artikel gesamt, je Bereich, Kategorie und Gruppe; „Alle gelesen“ für die Auswahl oder nur für eine Gruppe, 10 Minuten lang rückgängig zu machen
+- **Sortieren** nach Datum oder neue oben, **gruppieren** nach Tag oder Kategorie, suchen, merken
+- **Doppelte Meldungen** erscheinen nur einmal, die anderen Seiten stehen im Artikel
+
+## Einrichten
+
+1. Repository im Marketplace als Integration hinzufügen, herunterladen, Home Assistant neu starten.
+2. Einstellungen → Geräte & Dienste → Integration hinzufügen → „peBs News“.
+3. Karte `custom:pebs-news-karte` auf ein Dashboard legen. Sie wird automatisch geladen.
+4. In der Karte über das Zahnrad Wörter und Umkreis einstellen.
+
+## Woher die Nachrichten kommen
+
+- Nachrichtensuche von Bing (RSS), dazu die Feeds der Seiten, die schon passende freie Artikel hatten, und selbst eingetragene Seiten
+- Orte im Umkreis von OpenStreetMap; der Mittelpunkt wird dafür auf etwa 100 m gerundet
+- Ein Schlüssel oder Konto ist nicht nötig
+
+## Grenzen
+
+- Gezeigt wird, was die Suche und die Quellen kennen, nicht das gesamte Internet.
+- Bezahlschranken werden erkannt, nicht umgangen. Ganz sicher ist die Erkennung nicht.
+- Seiten, die in ihrer `robots.txt` automatisches Lesen nicht erlauben, bleiben außen vor.
+- Kategorien und Orte werden an Wörtern erkannt und liegen manchmal daneben.
+
+## Automationen
+
+- `sensor.pebs_news_ungelesen`: Zahl der neuen Artikel, dazu Zahlen je Suchwort und die neuesten Titel
+- `button.pebs_news_aktualisieren`: sofort suchen
+- Aktionen: `aktualisieren`, `artikel_aendern`, `alle_gelesen`, `thema_anlegen`, `thema_aendern`, `thema_entfernen`, `umkreis`, `quelle_hinzufuegen`, `quelle_aendern`, `einstellungen`

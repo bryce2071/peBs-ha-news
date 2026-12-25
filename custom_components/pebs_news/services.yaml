@@ -1,0 +1,146 @@
+aktualisieren:
+artikel_aendern:
+  fields:
+    artikel:
+      required: true
+      selector:
+        text: {}
+    gelesen:
+      selector:
+        boolean: {}
+    gemerkt:
+      selector:
+        boolean: {}
+alle_gelesen:
+  fields:
+    artikel:
+      selector:
+        text: {}
+    rueckgaengig:
+      selector:
+        boolean: {}
+einstellungen:
+  fields:
+    minuten:
+      selector:
+        number:
+          min: 30
+          max: 1440
+          step: 1
+          mode: box
+    tage:
+      selector:
+        number:
+          min: 1
+          max: 30
+          step: 1
+          mode: box
+    kurze:
+      selector:
+        boolean: {}
+    ohne_kategorien:
+      selector:
+        text: {}
+quelle_hinzufuegen:
+  fields:
+    link:
+      required: true
+      selector:
+        text: {}
+    name:
+      selector:
+        text: {}
+quelle_aendern:
+  fields:
+    quelle:
+      selector:
+        text: {}
+    an:
+      selector:
+        boolean: {}
+    entfernen:
+      selector:
+        boolean: {}
+    seite:
+      selector:
+        text: {}
+    ausblenden:
+      selector:
+        boolean: {}
+thema_anlegen:
+  fields:
+    worte:
+      required: true
+      selector:
+        text: {}
+    name:
+      selector:
+        text: {}
+    ausschliessen:
+      selector:
+        boolean: {}
+    lokal:
+      selector:
+        boolean: {}
+    allgemein:
+      selector:
+        boolean: {}
+thema_aendern:
+  fields:
+    thema:
+      required: true
+      selector:
+        text: {}
+    worte:
+      selector:
+        text: {}
+    name:
+      selector:
+        text: {}
+    ausschliessen:
+      selector:
+        boolean: {}
+    lokal:
+      selector:
+        boolean: {}
+    allgemein:
+      selector:
+        boolean: {}
+thema_entfernen:
+  fields:
+    thema:
+      required: true
+      selector:
+        text: {}
+umkreis:
+  fields:
+    an:
+      selector:
+        boolean: {}
+    radius:
+      selector:
+        number:
+          min: 0.5
+          max: 60
+          step: 0.5
+          mode: box
+    lat:
+      selector:
+        number:
+          min: -90
+          max: 90
+          step: 0.0001
+          mode: box
+    lon:
+      selector:
+        number:
+          min: -180
+          max: 180
+          step: 0.0001
+          mode: box
+    name:
+      selector:
+        text: {}
+    zuhause:
+      selector:
+        boolean: {}

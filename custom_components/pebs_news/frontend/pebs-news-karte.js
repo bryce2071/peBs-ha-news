@@ -1,0 +1,1999 @@
+/* peBs News – Karte
+ * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-news-karte
+ * Oben die Bereiche (Alle, Lokalnews, eigene Suchwörter), darunter Kategorien und die Artikelliste. Ein Tipp klappt
+ * den ganzen Artikel auf und markiert ihn als gelesen. Hinter dem Zahnrad: Wörter, Umkreis, Quellen, Einstellungen.
+ * Daten über die Websocket-Befehle pebs_news/daten (Liste ohne Texte) und …/artikel (ganzer Text), Änderungen über
+ * …/abonnieren, Aktionen über die Dienste.
+ * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
+ */
+const VERSION = "1.0.0";
+const DOMAIN = "pebs_news";
+const HERKUNFT = "peBs News";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const zahl = (n, stellen = 0) => (Number(n) || 0).toLocaleString("de-DE", { maximumFractionDigits: stellen });
+const web = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
+const tageHer = (iso) => { const d = new Date(iso); return isNaN(d) ? Infinity : Math.round((new Date().setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0)) / 86400000); };
+const uhr = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const tag = (iso) => { const t = tageHer(iso); return t <= 0 ? "Heute" : t === 1 ? "Gestern" : new Date(iso).toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "2-digit" }); };
+const zeitpunkt = (iso) => (!iso || isNaN(new Date(iso)) ? "noch nie" : `${tageHer(iso) === 0 ? "heute" : tageHer(iso) === 1 ? "gestern" : new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}, ${uhr(iso)} Uhr`);
+const alter = (iso) => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000)), h = Math.round(m / 60);
+  if (m < 2) return "gerade eben";
+  if (m < 60) return `vor ${m} Min.`;
+  if (h < 24) return `vor ${h} Std.`;
+  const t = tageHer(iso);
+  return `vor ${t} ${t === 1 ? "Tag" : "Tagen"}`;
+};
+// Farbe und Symbol je Kategorie; die Farbe steht nie allein, der Name steht immer daneben
+const KATEGORIE = {
+  polizei: ["mdi:police-badge", "#1e63c4"], politik: ["mdi:bank", "#7a4bb5"], sport: ["mdi:soccer", "#2b8a3e"],
+  verkehr: ["mdi:road-variant", "#b35c00"], wirtschaft: ["mdi:factory", "#0b7285"], kultur: ["mdi:drama-masks", "#c2255c"],
+  wetter: ["mdi:weather-partly-cloudy", "#1779a8"], gesundheit: ["mdi:school", "#a8324a"], sonstiges: ["mdi:newspaper-variant-outline", "#5f6b76"],
+};
+const FILTER = { neu: "Neu", gelesen: "Gelesen", alle: "Alle", gemerkt: "Gemerkt" };
+const SORTIERUNG = { neueste: "Datum: neueste zuerst", aelteste: "Datum: älteste zuerst", neu: "Neue Artikel oben" };
+const GRUPPEN = { tag: "Nach Tag", kategorie: "Nach Kategorie", keine: "Ohne Gruppen" };
+const JE_GRUPPE = 6;
+
+// ------------------------------------------------------------------ Position halten (gleich in allen peBs-Karten)
+// Was man antippt, bleibt beim Neuzeichnen der Karte genau an seiner Stelle auf dem Bildschirm – auch wenn sie kurz
+// nachlädt (solange hält die Karte ihre Höhe). Verschwindet es (z. B. ein erledigter Eintrag), rückt das Nächste an
+// seine Stelle. Zeichnet die Karte ohne Tippen neu (neue Daten), bleibt stehen, was oben im Bild ist. Rollt man selbst
+// (Wischen, Mausrad, Tasten), tippt man außerhalb der Karte oder ändert sich die Größe des Bildes (Tastatur auf dem
+// Handy), hält der Baustein nichts mehr fest; Elemente in einem Fenster über der Seite hält er nie. Von selbst rollt
+// eine Karte nie mehr ganz nach oben: PebsPosition.zeigen(el) bringt Aufgeklapptes nur so weit ins Bild, dass sein
+// Anfang zu sehen ist ({ ganz: true }: das ganze Element, wenn es passt); nur Sprünge aus einer anderen Karte dürfen
+// mit { oben: true } an den oberen Rand. Erkannt werden Elemente am Merkmal (data-…, id, name, for, href; sonst Tag und
+// Klassen) und ihrer Nummer darunter – so übersteht der Halt das Neuzeichnen (innerHTML).
+// Einbinden: PebsPosition.anbinden(this.shadowRoot) direkt nach attachShadow; mehrfaches Anbinden schadet nicht.
+class PebsPosition {
+  static anbinden(wurzel) {
+    if (!wurzel || typeof MutationObserver === "undefined" || typeof wurzel.addEventListener !== "function") return null;
+    let p = PebsPosition.gebunden.get(wurzel);
+    if (!p) {
+      try {
+        p = new PebsPosition(wurzel);
+      } catch (_e) {
+        return null; // Tests ohne echtes DOM: ohne Halt
+      }
+      PebsPosition.gebunden.set(wurzel, p);
+    }
+    return p;
+  }
+
+  // Element ins Bild bringen, ohne zu springen: nur wenn sein Anfang nicht zu sehen ist, und nur so weit wie nötig.
+  static zeigen(el, { oben = false, ganz = false, glatt = true } = {}) {
+    if (!el?.isConnected || typeof el.getBoundingClientRect !== "function") return;
+    for (const w of [el.shadowRoot, el.getRootNode?.()]) {
+      const p = w && PebsPosition.gebunden.get(w);
+      if (!p) continue;
+      p.loslassen(); // die Karte will selbst dorthin – nichts mehr festhalten …
+      p.frei = Date.now() + 1200; // … auch nicht beim gleich folgenden Neuzeichnen
+    }
+    const r = el.getBoundingClientRect();
+    if (!r.height && !r.width) return;
+    const kopf = PebsPosition.kopf(el);
+    const hoehe = window.innerHeight || document.documentElement.clientHeight || 0;
+    let dy = 0;
+    if (oben || r.top < kopf) dy = r.top - kopf - 8;
+    else {
+      // so viel vom Anfang soll zu sehen sein: ein Drittel des Bildes – mit ganz das ganze Element, wenn es passt
+      const passt = ganz && r.height <= hoehe - kopf - 16;
+      const anfang = passt ? r.height : Math.min(r.height, Math.max(80, (hoehe - kopf) * 0.33));
+      if (r.top + anfang > hoehe) dy = Math.min(r.top + anfang - hoehe + 8, r.top - kopf - 8);
+    }
+    if (Math.abs(dy) >= 1) PebsPosition.rollen(el, dy, glatt);
+  }
+
+  // Unterkante der Kopfleiste von Home Assistant (Titel und Tabs) – darunter beginnt das Sichtbare
+  static kopf(start) {
+    let n = start;
+    for (let i = 0; i < 40 && n; i += 1) {
+      const host = n.getRootNode?.()?.host;
+      if (!host) break;
+      if (host.localName === "hui-root") {
+        const r = host.shadowRoot?.querySelector(".header")?.getBoundingClientRect();
+        if (r) return r.height > 0 ? Math.max(0, r.bottom) : 0;
+        break;
+      }
+      n = host;
+    }
+    try {
+      const h = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-height"));
+      return Number.isFinite(h) && h > 0 ? h : 56;
+    } catch (_e) {
+      return 56;
+    }
+  }
+
+  // Der Bereich, in dem die Karte rollt (in Home Assistant meist die ganze Seite)
+  static rollbar(start) {
+    for (let n = start; n;) {
+      n = n.assignedSlot || n.parentElement || n.parentNode?.host || null;
+      if (!n || n === document.body || n === document.documentElement) break;
+      let oy = "";
+      try {
+        oy = getComputedStyle(n).overflowY;
+      } catch (_e) {
+        oy = "";
+      }
+      if (["auto", "scroll", "overlay"].includes(oy) && n.scrollHeight > n.clientHeight + 1) return n;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  // Rollen; gibt den Bereich zurück und wie weit er sich (sofort) bewegt hat
+  static rollen(start, dy, glatt = false) {
+    const s = PebsPosition.rollbar(start);
+    const vorher = s.scrollTop;
+    let ruhig = false;
+    try {
+      ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (_e) {
+      ruhig = false;
+    }
+    try {
+      s.scrollBy({ top: dy, behavior: glatt && !ruhig ? "smooth" : "instant" });
+    } catch (_e) {
+      s.scrollTop += dy;
+    }
+    return { s, bewegt: s.scrollTop - vorher };
+  }
+
+  // Merkmal eines Elements, das das Neuzeichnen übersteht (leer: keins)
+  static merkmal(el) {
+    if (!el || el.nodeType !== 1 || !el.attributes) return "";
+    const teile = [];
+    for (const a of el.attributes) {
+      const stark = (a.name.startsWith("data-") && !a.name.startsWith("data-pebs")) ||
+        ["id", "name", "for", "href"].includes(a.name);
+      if (stark && a.value.length <= 300) teile.push(`[${a.name}="${window.CSS.escape(a.value)}"]`);
+    }
+    if (teile.length) return el.localName + teile.join("");
+    const klassen = [...(el.classList || [])].filter((k) => !/^(auf|zu|offen|aktiv|an|aus|busy|laeuft|neu|gewaehlt|markiert)$/.test(k));
+    return klassen.length ? el.localName + klassen.map((k) => `.${window.CSS.escape(k)}`).join("") : "";
+  }
+
+  static global() {
+    if (PebsPosition.angemeldet) return;
+    PebsPosition.angemeldet = true;
+    const nutzer = () => {
+      const t = Date.now();
+      for (const p of PebsPosition.alle) {
+        if (!p.wurzel.host?.isConnected) PebsPosition.alle.delete(p); // kommt beim nächsten Tippen wieder dazu
+        p.bewegt = t;
+        p.loslassen();
+      }
+    };
+    let startY = null;
+    window.addEventListener("wheel", nutzer, { passive: true, capture: true });
+    window.addEventListener("touchstart", (ev) => { startY = ev.touches?.[0]?.clientY ?? null; }, { passive: true, capture: true });
+    window.addEventListener("touchmove", (ev) => {
+      const y = ev.touches?.[0]?.clientY;
+      if (startY === null || y === undefined || Math.abs(y - startY) > 10) nutzer(); // kleines Zittern beim Tippen zählt nicht
+    }, { passive: true, capture: true });
+    window.addEventListener("keydown", (ev) => {
+      const t = ev.composedPath?.()[0];
+      if (t && (t.isContentEditable || ["input", "textarea", "select"].includes(t.localName))) return;
+      if (["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End", " "].includes(ev.key)) nutzer();
+    }, true);
+    // Ein Tipp außerhalb einer Karte (auch auf die Bildlaufleiste) beendet ihren Halt
+    window.addEventListener("pointerdown", (ev) => {
+      const pfad = ev.composedPath?.() || [];
+      for (const p of PebsPosition.alle) if (!pfad.includes(p.wurzel)) p.loslassen();
+    }, { passive: true, capture: true });
+    // Tastatur auf dem Handy, Drehen, anderes Fenster: das Bild ändert sich – der Browser rollt dann selbst
+    window.addEventListener("resize", nutzer, { passive: true });
+    window.visualViewport?.addEventListener("resize", nutzer, { passive: true });
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.halt = null; // nach dem Tippen: { kette, seit, ende, max, hoehe }
+    this.oben = null; // ohne Tippen: was oben im Bild ist
+    this.bewegt = 0;
+    this.gerollt = 0;
+    this.min = null;
+    this.box = null;
+    this.uhr = null;
+    this.bild = 0;
+    this.frei = 0; // bis dahin hält der Baustein nichts fest (die Karte rollt selbst, zeigen)
+    const merken = (ev) => this.tippen(ev);
+    wurzel.addEventListener("pointerdown", merken, true);
+    wurzel.addEventListener("click", merken, true);
+    wurzel.addEventListener("change", merken, true);
+    wurzel.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") merken(ev); }, true);
+    PebsPosition.global();
+    this.beob = new MutationObserver(() => this.neu());
+    this.beob.observe(wurzel, { childList: true, subtree: true });
+  }
+
+  tippen(ev) {
+    const jetzt = Date.now();
+    if (ev.type !== "pointerdown" && this.halt && jetzt - this.halt.seit < 800) return; // schon gemerkt
+    const host = this.wurzel.host;
+    if (!host?.isConnected) return;
+    const pfad = ev.composedPath?.() || [];
+    const ziel = pfad.find((n) => n?.nodeType === 1 && n.getRootNode?.() === this.wurzel);
+    const kette = [];
+    for (let el = ziel; el && kette.length < 8; el = el.parentElement) {
+      const k = this.eintrag(el);
+      if (k) kette.push(k);
+    }
+    const oben = this.obenFinden();
+    if (oben) kette.push(oben); // zur Not: was oben im Bild ist
+    if (!kette.length) return;
+    PebsPosition.alle.add(this);
+    this.anschliessen();
+    this.mindestEnde();
+    this.halt = { kette, seit: jetzt, ende: jetzt + PebsPosition.FENSTER, max: jetzt + PebsPosition.MAX,
+      hoehe: host.getBoundingClientRect().height || 0 };
+    this.wecker();
+  }
+
+  eintrag(el) {
+    const sel = PebsPosition.merkmal(el);
+    if (!sel) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.height && !r.width) return null;
+    return { sel, nr: this.nummer(el, sel), top: r.top, danach: this.nachbar(el, "nextElementSibling"),
+      davor: this.nachbar(el, "previousElementSibling") };
+  }
+
+  nachbar(el, richtung) {
+    let n = el[richtung];
+    for (let i = 0; n && i < 6; i += 1, n = n[richtung]) {
+      const sel = PebsPosition.merkmal(n);
+      const r = n.getBoundingClientRect();
+      if (sel && (r.height || r.width)) return { sel, nr: this.nummer(n, sel), top: r.top };
+    }
+    return null;
+  }
+
+  nummer(el, sel) {
+    try {
+      return Math.max(0, [...this.wurzel.querySelectorAll(sel)].indexOf(el));
+    } catch (_e) {
+      return 0;
+    }
+  }
+
+  finden(sel, nr) {
+    try {
+      return this.wurzel.querySelectorAll(sel)[nr] || null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  // Nach dem Neuzeichnen (MutationObserver – noch vor dem nächsten Bild)
+  neu() {
+    const jetzt = Date.now();
+    if (this.halt && jetzt > this.halt.ende) this.loslassen();
+    const host = this.wurzel.host;
+    if (!host?.isConnected) return;
+    PebsPosition.alle.add(this);
+    this.anschliessen(); // ab jetzt merkt sich der Baustein beim Rollen, was oben im Bild ist
+    if (jetzt < this.frei) {
+      // die Karte rollt gerade selbst (zeigen) – nichts festhalten
+    } else if (this.halt) {
+      this.halt.ende = Math.min(this.halt.max, Math.max(this.halt.ende, jetzt + PebsPosition.NACHLAUF));
+      this.mindestHalten(); // erst die Höhe halten, dann messen – sonst rollt der Browser schon nach oben
+      if (this.halten(this.halt.kette, true)) this.mindestEnde();
+      this.wecker();
+    } else if (this.oben && jetzt - this.bewegt > 400 && jetzt - this.gerollt > 200) {
+      this.halten([this.oben], false); // nicht, während die Seite noch rollt (Schwung nach dem Wischen)
+    }
+    this.oben = this.obenFinden();
+  }
+
+  halten(kette, tipp) {
+    for (const k of kette) {
+      let el = this.finden(k.sel, k.nr);
+      let soll = k.top;
+      if (!el && k.danach) el = this.finden(k.danach.sel, k.danach.nr); // das Nächste rückt an die Stelle
+      if (!el && k.davor) {
+        el = this.finden(k.davor.sel, k.davor.nr);
+        soll = k.davor.top;
+      }
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.height && !r.width) continue;
+      const dy = r.top - soll;
+      if (Math.abs(dy) < 1) return true;
+      const { s, bewegt } = PebsPosition.rollen(this.wurzel.host, dy, false);
+      if (Math.abs(bewegt) >= 1 && Math.abs(el.getBoundingClientRect().top - r.top) < 0.5) {
+        // bleibt beim Rollen stehen (z. B. in einem Fenster über der Seite): zurück, das Nächste versuchen
+        try {
+          s.scrollBy({ top: -bewegt, behavior: "instant" });
+        } catch (_e) {
+          s.scrollTop -= bewegt;
+        }
+        continue;
+      }
+      return true;
+    }
+    return !tipp;
+  }
+
+  // Was oben im Bild ist (nur wenn die Karte oben aus dem Bild ragt)
+  obenFinden() {
+    const host = this.wurzel.host;
+    if (!host?.isConnected || typeof this.wurzel.elementFromPoint !== "function") return null;
+    const kopf = PebsPosition.kopf(host);
+    const h = host.getBoundingClientRect();
+    if (h.top >= kopf || h.bottom <= kopf + 20) return null;
+    const x = Math.min(Math.max(h.left + h.width / 2, 1), (window.innerWidth || 1) - 1);
+    let el = this.wurzel.elementFromPoint(x, kopf + 12);
+    for (; el && el.getRootNode?.() === this.wurzel; el = el.parentElement) {
+      const k = this.eintrag(el);
+      if (k) return k;
+    }
+    return null;
+  }
+
+  anschliessen() {
+    const s = PebsPosition.rollbar(this.wurzel.host);
+    if (s === this.box) return;
+    const auf = s === document.scrollingElement || s === document.documentElement ? window : s;
+    if (this.box) (this.box === document.scrollingElement || this.box === document.documentElement ? window : this.box)
+      .removeEventListener("scroll", this.beimRollen);
+    this.beimRollen = this.beimRollen || (() => {
+      this.gerollt = Date.now();
+      if (this.bild) return;
+      this.bild = requestAnimationFrame(() => {
+        this.bild = 0;
+        if (!this.halt) this.oben = this.obenFinden();
+      });
+    });
+    auf.addEventListener("scroll", this.beimRollen, { passive: true });
+    this.box = s;
+  }
+
+  mindestHalten() {
+    const host = this.wurzel.host;
+    if (this.min || !host?.style || !this.halt?.hoehe) return;
+    this.min = { alt: host.style.minHeight };
+    host.style.minHeight = `${Math.round(this.halt.hoehe)}px`;
+  }
+
+  mindestEnde() {
+    const host = this.wurzel.host;
+    if (!this.min) return;
+    if (host?.style) host.style.minHeight = this.min.alt;
+    this.min = null;
+  }
+
+  wecker() {
+    clearTimeout(this.uhr);
+    const h = this.halt;
+    if (!h) return;
+    this.uhr = setTimeout(() => {
+      if (this.halt === h && Date.now() >= h.ende) this.loslassen();
+      else if (this.halt === h) this.wecker();
+    }, Math.max(50, h.ende - Date.now() + 20));
+  }
+
+  loslassen() {
+    this.halt = null;
+    clearTimeout(this.uhr);
+    this.mindestEnde();
+  }
+}
+PebsPosition.gebunden = new WeakMap();
+PebsPosition.alle = new Set();
+PebsPosition.angemeldet = false;
+PebsPosition.FENSTER = 2500; // so lange nach dem Tippen hält der Baustein fest …
+PebsPosition.NACHLAUF = 1500; // … und nach jedem Neuzeichnen noch so lange (die Antwort des Diensts kommt später) …
+PebsPosition.MAX = 10000; // … höchstens aber so lange
+
+// ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
+// Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
+// Grund darunter. Der Zustand hängt am Merkmal des Knopfs (Aktion, Formular, Kennung, Beschriftung) und übersteht so
+// das Neuzeichnen der Karte. arbeit() meldet: false = nicht gespeichert, Text = nicht gespeichert mit Grund,
+// Fehler werfen = nicht gespeichert mit Fehlertext, null = abgebrochen bzw. Rückfrage (keine Anzeige),
+// alles andere = gespeichert.
+class PebsSpeichern {
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.stand = null;
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsSpeichern.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur der Text am Knopf wechselt */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+  }
+
+  static merkmal(knopf) {
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    const form = knopf.closest("form");
+    if (form) {
+      teile.push(`form[${attr(form)}]`);
+      form.querySelectorAll('input[type="hidden"]').forEach((i) => teile.push(`${i.name}=${i.value}`));
+    }
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (el !== form && (d.id || d.key || d.uid)) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push(knopf._pebsSp ? knopf._pebsSp.text : (knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen; texte: {laeuft, ok, fehler} ersetzt die Standardtexte
+  async speichern(knopf, arbeit, texte = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    const merkmal = PebsSpeichern.merkmal(knopf);
+    if (this.stand && this.stand.merkmal === merkmal && this.stand.phase === "laeuft") return undefined; // läuft schon
+    this.beenden();
+    const s = {
+      merkmal, phase: "laeuft", grund: "",
+      texte: { laeuft: "Wird gespeichert …", ok: "✓ Gespeichert", fehler: "✗ Nicht gespeichert", ...texte },
+    };
+    this.stand = s;
+    this.anwenden();
+    const beginn = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.stand === s) this.beenden();
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 450 - (Date.now() - beginn); // „Wird gespeichert …“ kurz sichtbar lassen
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    if (this.stand !== s) return ergebnis;
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    clearTimeout(this.uhr);
+    this.uhr = setTimeout(() => {
+      if (this.stand === s) this.beenden();
+    }, ok ? 2500 : 6000);
+    return ergebnis;
+  }
+
+  anwenden() {
+    const s = this.stand;
+    if (!s || !this.wurzel) return;
+    this.beobachter?.disconnect();
+    try {
+      for (const k of this.wurzel.querySelectorAll("button")) {
+        const merk = k._pebsSp ? k._pebsSp.merkmal : PebsSpeichern.merkmal(k);
+        if (merk === s.merkmal) this.zeigen(k, s);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true });
+    }
+  }
+
+  zeigen(k, s) {
+    if (!k._pebsSp) {
+      k._pebsSp = { merkmal: s.merkmal, html: k.innerHTML, text: (k.textContent || "").trim(), phase: "" };
+      this.geaendert.add(k);
+    }
+    if (k._pebsSp.phase === s.phase) return;
+    k._pebsSp.phase = s.phase;
+    k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+    k.classList.add(`pebs-sp-${s.phase}`);
+    k.textContent = s.texte[s.phase];
+    if (s.phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    // Liegt der Knopf nach dem Neuzeichnen in einem zugeklappten Bereich, steht der Stand an dessen Überschrift
+    let zu = null;
+    for (let el = k.parentElement; el && el !== this.wurzel; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) zu = el;
+    }
+    const ueberschrift = zu && zu.querySelector(":scope > summary");
+    k._pebsSpMarke?.remove();
+    k._pebsSpMarke = null;
+    if (ueberschrift) {
+      const m = document.createElement("span");
+      m.className = `pebs-sp-marke pebs-sp-${s.phase}`;
+      m.textContent = s.texte[s.phase];
+      ueberschrift.appendChild(m);
+      k._pebsSpMarke = m;
+    }
+    k._pebsSpGrund?.remove();
+    if (s.phase === "fehler" && s.grund) {
+      const g = document.createElement("span");
+      g.className = "pebs-sp-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = s.grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsSpGrund = g;
+    }
+  }
+
+  beenden() {
+    clearTimeout(this.uhr);
+    this.stand = null;
+    this.beobachter?.disconnect();
+    for (const k of this.geaendert) {
+      k._pebsSpGrund?.remove();
+      k._pebsSpMarke?.remove();
+      if (k.isConnected && k._pebsSp) {
+        k.innerHTML = k._pebsSp.html;
+        k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+        k.removeAttribute("aria-busy");
+      }
+      delete k._pebsSp;
+      delete k._pebsSpGrund;
+      delete k._pebsSpMarke;
+    }
+    this.geaendert.clear();
+  }
+}
+PebsSpeichern.STIL = `
+  .pebs-sp-laeuft { pointer-events:none; cursor:progress; animation:pebs-sp-blinken .9s ease-in-out infinite; }
+  .pebs-sp-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-sp-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important; }
+  .pebs-sp-marke { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:10px; font-size:.78rem; font-weight:600; vertical-align:middle; }
+  .pebs-sp-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
+`;
+
+// ------------------------------------------------------------------ Animierter Aktualisieren-Knopf (gleich in allen peBs-Karten)
+// Knöpfe, die Daten neu holen, tragen data-pebs-ak. Gedrückt dreht sich das ⟳, ein Lichtstreifen läuft über den Knopf und
+// dort steht „Wird aktualisiert …“; danach steht kurz „Aktualisiert“ mit ✓ (grün) oder „Nicht aktualisiert“ (rot, Grund
+// darunter). Läuft eine Aktualisierung im Hintergrund (Zeitplan, anderes Gerät), setzt die Karte data-pebs-ak="laeuft" –
+// dann dreht sich der Knopf ebenso (ohne ✓ am Ende). Der Zustand hängt am Merkmal des Knopfs (Aktion,
+// Kennung, Beschriftung) und übersteht das Neuzeichnen der Karte; die Drehung läuft dabei ohne Sprung weiter. Eigene
+// Texte: data-pebs-ak-text="Wird eingelesen …|Eingelesen|Nicht eingelesen" am Knopf oder optionen beim Drücken.
+// Einbinden: PebsAktualisieren.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+// Drücken: PebsAktualisieren.anbinden(wurzel).aktualisieren(knopf, arbeit, optionen). arbeit() meldet: false = nicht
+// aktualisiert, Text = nicht aktualisiert mit Grund, Fehler werfen = nicht aktualisiert mit Fehlertext, null = abgebrochen
+// (keine Anzeige), alles andere = aktualisiert. optionen: { laeuft, ok, fehler } ersetzt die Texte; warten (ms, Standard
+// 15 s): so lange weiterdrehen, wie die Karte den Knopf danach noch als laufend zeigt.
+class PebsAktualisieren {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let a = PebsAktualisieren.gebunden.get(wurzel);
+    if (!a) {
+      a = new PebsAktualisieren(wurzel);
+      PebsAktualisieren.gebunden.set(wurzel, a);
+    }
+    return a;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.staende = new Map(); // Merkmal → { phase, beginn, texte, grund }
+    this.extern = new Map(); // Merkmal → Beginn einer Aktualisierung, die die Karte als laufend zeigt
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsAktualisieren.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur Symbol und Text wechseln */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+    this.anwenden();
+  }
+
+  static merkmal(knopf) {
+    if (knopf._pebsAk) return knopf._pebsAk.merkmal;
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name) && !a.name.startsWith("data-pebs-"))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (d.id || d.key || d.uid) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push((knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  static texte(knopf, s) {
+    const [laeuft, ok, fehler] = String(knopf.getAttribute("data-pebs-ak-text") || "").split("|");
+    const eigen = Object.fromEntries(Object.entries({ laeuft, ok, fehler }).filter(([, t]) => t));
+    return { ...PebsAktualisieren.TEXTE, ...eigen, ...(s ? s.texte : {}) };
+  }
+
+  // Zeigt die Karte den Knopf (nach dem Neuzeichnen) als laufend?
+  laeuftExtern(merkmal) {
+    if (typeof this.wurzel.querySelectorAll !== "function") return false;
+    return [...this.wurzel.querySelectorAll('[data-pebs-ak="laeuft"]')].some((k) => PebsAktualisieren.merkmal(k) === merkmal);
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen
+  async aktualisieren(knopf, arbeit, optionen = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    if (!knopf.hasAttribute("data-pebs-ak")) knopf.setAttribute("data-pebs-ak", "");
+    const merkmal = PebsAktualisieren.merkmal(knopf);
+    const alt = this.staende.get(merkmal);
+    if (alt && alt.phase === "laeuft") return undefined; // läuft schon
+    clearTimeout(alt?.uhr);
+    const { warten = 15000, ...texte } = optionen || {};
+    const s = { merkmal, phase: "laeuft", beginn: this.extern.get(merkmal) ?? Date.now(), grund: "", texte };
+    this.staende.set(merkmal, s);
+    this.anwenden();
+    const start = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.staende.get(merkmal) === s) this.loesen(merkmal);
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 1000 - (Date.now() - start); // mindestens eine Umdrehung – man sieht, dass der Druck ankam
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    // Zeigt die Karte noch „läuft“ (Arbeit im Hintergrund), weiterdrehen, bis sie fertig meldet
+    const bis = Date.now() + warten;
+    while (ok && this.staende.get(merkmal) === s && Date.now() < bis && this.laeuftExtern(merkmal)) {
+      await new Promise((fertig) => setTimeout(fertig, 250));
+    }
+    if (this.staende.get(merkmal) !== s) return ergebnis;
+    this.extern.delete(merkmal); // das ✓ kommt von hier, nicht noch einmal vom Ende im Hintergrund
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    s.uhr = setTimeout(() => {
+      if (this.staende.get(merkmal) === s) this.loesen(merkmal);
+    }, ok ? 2200 : 6000);
+    return ergebnis;
+  }
+
+  loesen(merkmal) {
+    clearTimeout(this.staende.get(merkmal)?.uhr);
+    this.staende.delete(merkmal);
+    this.anwenden();
+  }
+
+  anwenden() {
+    if (!this.wurzel || typeof this.wurzel.querySelectorAll !== "function") return;
+    this.beobachter?.disconnect();
+    try {
+      const jetzt = Date.now();
+      const knoepfe = [...this.wurzel.querySelectorAll("[data-pebs-ak]")];
+      const gesehen = new Map(); // Merkmal → läuft laut Karte
+      for (const k of knoepfe) {
+        const m = PebsAktualisieren.merkmal(k);
+        gesehen.set(m, gesehen.get(m) || k.getAttribute("data-pebs-ak") === "laeuft");
+      }
+      // Lauf im Hintergrund zu Ende (oder Knopf nicht mehr zu sehen): einfach wieder normal – das ✓ gibt es nur nach dem Drücken
+      for (const m of this.extern.keys()) {
+        if (!gesehen.get(m)) this.extern.delete(m);
+      }
+      for (const [m, laeuft] of gesehen) {
+        if (laeuft && !this.extern.has(m)) this.extern.set(m, this.staende.get(m)?.beginn ?? jetzt);
+      }
+      for (const k of this.geaendert) {
+        if (!k.isConnected) {
+          k._pebsAkGrund?.remove();
+          this.geaendert.delete(k);
+        }
+      }
+      for (const k of knoepfe) {
+        const m = PebsAktualisieren.merkmal(k);
+        const s = this.staende.get(m);
+        const phase = s ? s.phase : this.extern.has(m) ? "laeuft" : "";
+        this.zeigen(k, phase, s, s?.beginn ?? this.extern.get(m) ?? jetzt);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-pebs-ak"] });
+    }
+  }
+
+  zeigen(k, phase, s, beginn) {
+    if (!phase) {
+      if (k._pebsAk) this.zuruecksetzen(k);
+      return;
+    }
+    const grund = phase === "fehler" && s ? s.grund : "";
+    if (!k._pebsAk) {
+      k._pebsAk = {
+        merkmal: PebsAktualisieren.merkmal(k), html: k.innerHTML, phase: "", grund: "",
+        titel: k.getAttribute("title"), aria: k.getAttribute("aria-label"),
+      };
+      this.geaendert.add(k);
+    }
+    if (k._pebsAk.phase === phase && k._pebsAk.grund === grund) return;
+    if (phase === "laeuft" && k._pebsAk.phase !== "laeuft") {
+      k.style.setProperty("--pebs-ak-phase", `-${(Date.now() - beginn) % 1000}ms`); // Drehung ohne Sprung fortsetzen
+    }
+    k._pebsAk.phase = phase;
+    k._pebsAk.grund = grund;
+    const texte = PebsAktualisieren.texte(k, s);
+    const vorlage = document.createElement("template");
+    vorlage.innerHTML = k._pebsAk.html;
+    const inhalt = vorlage.content;
+    const symbol = { laeuft: "mdi:refresh", ok: "mdi:check", fehler: "mdi:alert-circle-outline" }[phase];
+    let ikon = inhalt.querySelector("ha-icon");
+    if (!ikon) {
+      ikon = document.createElement("ha-icon");
+      const anderes = inhalt.querySelector("ha-svg-icon, svg");
+      if (anderes) anderes.replaceWith(ikon);
+      else inhalt.prepend(ikon);
+    }
+    ikon.setAttribute("icon", symbol);
+    ikon.classList.add("pebs-ak-ikon");
+    // Beschriftung: der erste Text außerhalb des Symbols bekommt den neuen Text (Leerzeichen davor und danach bleiben),
+    // weitere Texte werden leer
+    let beschriftet = false;
+    const gang = document.createTreeWalker(inhalt, NodeFilter.SHOW_TEXT);
+    for (let t = gang.nextNode(); t; t = gang.nextNode()) {
+      if (ikon.contains(t) || !t.nodeValue.trim()) continue;
+      const [, vor, , nach] = t.nodeValue.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      t.nodeValue = beschriftet ? "" : vor + texte[phase] + nach;
+      beschriftet = true;
+    }
+    k.replaceChildren(inhalt);
+    k.classList.remove("pebs-ak-laeuft", "pebs-ak-ok", "pebs-ak-fehler");
+    k.classList.add(`pebs-ak-${phase}`);
+    k.classList.toggle("pebs-ak-rund", !beschriftet);
+    if (phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    const titel = grund ? `${texte[phase]}: ${grund}` : texte[phase];
+    k.setAttribute("title", titel);
+    if (!beschriftet) k.setAttribute("aria-label", titel);
+    k._pebsAkGrund?.remove();
+    k._pebsAkGrund = null;
+    if (grund && beschriftet) {
+      const g = document.createElement("span");
+      g.className = "pebs-ak-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsAkGrund = g;
+    }
+  }
+
+  zuruecksetzen(k) {
+    const a = k._pebsAk;
+    k._pebsAkGrund?.remove();
+    k.innerHTML = a.html;
+    k.classList.remove("pebs-ak-laeuft", "pebs-ak-ok", "pebs-ak-fehler", "pebs-ak-rund");
+    k.removeAttribute("aria-busy");
+    k.style.removeProperty("--pebs-ak-phase");
+    if (a.titel === null) k.removeAttribute("title");
+    else k.setAttribute("title", a.titel);
+    if (a.aria === null) k.removeAttribute("aria-label");
+    else k.setAttribute("aria-label", a.aria);
+    delete k._pebsAk;
+    delete k._pebsAkGrund;
+    this.geaendert.delete(k);
+  }
+}
+PebsAktualisieren.gebunden = new WeakMap();
+PebsAktualisieren.TEXTE = { laeuft: "Wird aktualisiert …", ok: "Aktualisiert", fehler: "Nicht aktualisiert" };
+PebsAktualisieren.STIL = `
+  [data-pebs-ak] { transition:transform .12s ease, background-color .25s ease, border-color .25s ease, color .25s ease; }
+  [data-pebs-ak]:active { transform:scale(.94); }
+  [data-pebs-ak] ha-icon { display:inline-flex; transition:transform .45s ease; }
+  @media (hover: hover) {
+    [data-pebs-ak]:not(.pebs-ak-laeuft, .pebs-ak-ok, .pebs-ak-fehler, :disabled):hover ha-icon { transform:rotate(180deg); }
+  }
+  .pebs-ak-laeuft, .pebs-ak-ok, .pebs-ak-fehler { position:relative; overflow:hidden; opacity:1 !important; }
+  .pebs-ak-laeuft { pointer-events:none; cursor:progress; }
+  .pebs-ak-laeuft .pebs-ak-ikon { animation:pebs-ak-drehen 1s linear infinite; animation-delay:var(--pebs-ak-phase, 0ms); }
+  .pebs-ak-laeuft:not(.pebs-ak-rund)::after {
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:linear-gradient(105deg, transparent 30%, rgba(255,255,255,.5) 50%, transparent 70%) no-repeat;
+    background:linear-gradient(105deg, transparent 30%, color-mix(in srgb, currentColor 40%, transparent) 50%, transparent 70%) no-repeat;
+    background-size:250% 100%; animation:pebs-ak-streifen 1.4s ease-in-out infinite;
+  }
+  .pebs-ak-laeuft.pebs-ak-rund { color:var(--primary-color, #03a9f4) !important; animation:pebs-ak-puls 1.2s ease-out infinite; }
+  .pebs-ak-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-ak-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important;
+    animation:pebs-ak-wackeln .45s ease-in-out; }
+  .pebs-ak-ok .pebs-ak-ikon { animation:pebs-ak-hupf .5s cubic-bezier(.3, 1.6, .5, 1) both; }
+  .pebs-ak-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-ak-drehen { to { transform:rotate(360deg); } }
+  @keyframes pebs-ak-streifen { from { background-position:130% 0; } to { background-position:-30% 0; } }
+  @keyframes pebs-ak-puls {
+    from { box-shadow:0 0 0 0 rgba(3, 169, 244, .45); box-shadow:0 0 0 0 color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent); }
+    to { box-shadow:0 0 0 10px rgba(3, 169, 244, 0); box-shadow:0 0 0 10px color-mix(in srgb, var(--primary-color, #03a9f4) 0%, transparent); }
+  }
+  @keyframes pebs-ak-hupf { from { transform:scale(.2) rotate(-120deg); opacity:0; } to { transform:none; opacity:1; } }
+  @keyframes pebs-ak-wackeln { 20%, 60% { transform:translateX(-3px); } 40%, 80% { transform:translateX(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .pebs-ak-laeuft .pebs-ak-ikon { animation-duration:2.5s; }
+    .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
+  }
+`;
+// ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
+
+// ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
+// Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
+// drinsteht: in Suchfeldern immer, in den anderen Feldern, solange man darin schreibt (am Rechner auch beim Darüberfahren).
+// Ein Tipp aufs ✕ leert das Feld und meldet das der Karte wie getippt: „input“ sofort, „change“ beim Verlassen des Felds –
+// oder sofort, wenn das Feld nicht ausgewählt war. Ein Suchfeld, das nicht ausgewählt war, wird dabei nicht ausgewählt
+// (am Handy geht keine Tastatur auf). Strg+Z direkt danach holt den Text zurück. Am Aufbau der Karte ändert sich nichts:
+// Das ✕ ist ein Hintergrundbild im Feld, ein Tipp in seinen Bereich wird abgefangen. Ohne ✕ bleiben Datum und Uhrzeit,
+// schreibgeschützte Felder und Felder mit data-pebs-x="aus" (z. B. mit eigenem Knopf zum Leeren).
+// Einbinden: PebsLeeren.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsLeeren {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let l = PebsLeeren.gebunden.get(wurzel);
+    if (!l) {
+      l = new PebsLeeren(wurzel);
+      PebsLeeren.gebunden.set(wurzel, l);
+    }
+    return l;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.treffer = null;
+    this.ueber = null;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsLeeren.stil());
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), blatt];
+    } catch (e) {
+      return; // ältere Browser oder Tests ohne echtes DOM: ohne ✕
+    }
+    if (typeof wurzel.addEventListener !== "function") return;
+    this.markieren(wurzel);
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver((liste) => {
+        for (const m of liste) for (const n of m.addedNodes) if (n.nodeType === 1) this.markieren(n);
+      }).observe(wurzel, { childList: true, subtree: true });
+    }
+    const an = (art, f) => wurzel.addEventListener(art, f, true);
+    an("pointerdown", (e) => this.runter(e));
+    an("mousedown", (e) => {
+      if (this.treffer && this.treffer.el === e.target) e.preventDefault(); // Fokus und Einfügemarke bleiben, wo sie sind
+    });
+    an("click", (e) => this.klick(e));
+    an("pointerover", (e) => {
+      if (e.pointerType === "mouse") this.breite(e.target);
+    });
+    an("pointermove", (e) => this.zeiger(e));
+    an("pointerout", (e) => {
+      if (e.target === this.ueber) this.zeiger(null);
+    });
+    an("focusin", (e) => this.breite(e.target));
+    an("focusout", (e) => this.verlassen(e.target));
+    an("input", (e) => {
+      if (e.isTrusted && e.target) delete e.target._pebsLeerAlt; // danach selbst getippt: Strg+Z wie gewohnt
+      if (e.target && e.target.localName === "textarea") this.breite(e.target); // Rollbalken kann dazukommen
+    });
+    an("change", (e) => {
+      if (e.target) delete e.target._pebsLeerOffen;
+    });
+    an("keydown", (e) => this.taste(e));
+  }
+
+  static feld(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.localName === "textarea") return true;
+    return el.localName === "input" && PebsLeeren.TYPEN.includes(el.type);
+  }
+
+  static suche(el) {
+    if (el.type === "search" || el.getAttribute("role") === "searchbox") return true;
+    const d = el.dataset ? Object.values(el.dataset) : [];
+    const text = [el.name, el.getAttribute("class"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), ...d].join(" ");
+    return /such|search|filter/i.test(text);
+  }
+
+  // Felder kennzeichnen; ohne Platzhalter bekommen sie einen leeren, damit :placeholder-shown „leer“ anzeigt
+  markieren(knoten) {
+    const liste = PebsLeeren.feld(knoten) ? [knoten] : knoten.querySelectorAll ? knoten.querySelectorAll("input, textarea") : [];
+    for (const el of liste) {
+      if (!PebsLeeren.feld(el) || el.hasAttribute("data-pebs-x")) continue;
+      const suche = PebsLeeren.suche(el);
+      el.setAttribute("data-pebs-x", suche ? "suche" : "");
+      if (!(el.getAttribute("placeholder") || "").trim()) el.setAttribute("placeholder", " ");
+      if (suche && el.isConnected) this.breite(el);
+    }
+  }
+
+  aktiv(el) {
+    const a = el && el.getAttribute("data-pebs-x");
+    return a !== null && a !== undefined && a !== "aus";
+  }
+
+  // Schmale Felder bekommen ein kleineres ✕; in mehrzeiligen Feldern rückt es links neben den Rollbalken
+  breite(el) {
+    if (!PebsLeeren.feld(el) || !this.aktiv(el)) return;
+    if (el.localName === "textarea") {
+      const st = getComputedStyle(el);
+      const rb = el.offsetWidth - el.clientWidth - (parseFloat(st.borderLeftWidth) || 0) - (parseFloat(st.borderRightWidth) || 0);
+      const neu = rb > 0 ? `${rb}px` : "";
+      if (el.style.getPropertyValue("--pebs-x-rb") !== neu) {
+        if (neu) el.style.setProperty("--pebs-x-rb", neu);
+        else el.style.removeProperty("--pebs-x-rb");
+      }
+      return;
+    }
+    const w = el.offsetWidth;
+    if (w) el.toggleAttribute("data-pebs-x-eng", w < 110);
+  }
+
+  leer(el) {
+    try {
+      return el.matches(":placeholder-shown");
+    } catch (e) {
+      return !el.value;
+    }
+  }
+
+  // Ist das ✕ gerade zu sehen?
+  sichtbar(el, e) {
+    if (!this.aktiv(el) || el.readOnly || el.disabled || this.leer(el)) return false;
+    if (el.getAttribute("data-pebs-x") === "suche" || this.wurzel.activeElement === el) return true;
+    if (!e || e.pointerType !== "mouse") return false;
+    try {
+      return matchMedia("(any-hover: hover)").matches;
+    } catch (x) {
+      return true;
+    }
+  }
+
+  // Liegt der Zeiger auf dem ✕? Rechts im Feld, bei mehrzeiligen Feldern oben rechts
+  imX(el, e) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return false;
+    const st = getComputedStyle(el);
+    const rechts = el.localName === "textarea" // mehrzeilig: links vom Rollbalken
+      ? r.left + (parseFloat(st.borderLeftWidth) || 0) + el.clientWidth
+      : r.right - (parseFloat(st.borderRightWidth) || 0);
+    const breite = el.hasAttribute("data-pebs-x-eng") ? 26 : 34;
+    if (e.clientX < rechts - breite || e.clientX > rechts + 1) return false;
+    if (el.localName === "textarea") return e.clientY <= r.top + (parseFloat(st.borderTopWidth) || 0) + 34;
+    return true;
+  }
+
+  runter(e) {
+    this.treffer = null;
+    const el = e.target;
+    if (e.button || !PebsLeeren.feld(el) || !this.sichtbar(el, e) || !this.imX(el, e)) return;
+    this.treffer = { el, fokus: this.wurzel.activeElement === el, zeit: Date.now() };
+  }
+
+  klick(e) {
+    const t = this.treffer;
+    this.treffer = null;
+    if (!t || t.el !== e.target || e.button || Date.now() - t.zeit > 2500 || !this.imX(t.el, e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    this.leeren(t.el, t.fokus);
+  }
+
+  leeren(el, fokus) {
+    el._pebsLeerAlt = el.value;
+    el.value = "";
+    this.melden(el, fokus);
+    if (fokus && !el.isConnected) this.wiederfinden(el); // die Karte hat das Feld neu gezeichnet: dort weiterschreiben
+  }
+
+  // input sofort; change beim Verlassen des Felds wie beim Tippen – oder sofort, wenn es nicht ausgewählt ist
+  melden(el, fokus) {
+    let ereignis;
+    try {
+      ereignis = new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" });
+    } catch (x) {
+      ereignis = new Event("input", { bubbles: true, composed: true });
+    }
+    el.dispatchEvent(ereignis);
+    if (fokus && el.isConnected && this.wurzel.activeElement === el) el._pebsLeerOffen = true;
+    else el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  verlassen(el) {
+    if (!el || !el._pebsLeerOffen) return;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  wiederfinden(alt) {
+    const merkmal = (el) => [el.localName, el.type, el.name, el.getAttribute("class"),
+      ...[...el.attributes].filter((a) => a.name.startsWith("data-") && !a.name.startsWith("data-pebs-x")).map((a) => `${a.name}=${a.value}`)].join("|");
+    const m = merkmal(alt);
+    const gleich = [...this.wurzel.querySelectorAll("input, textarea")].filter((el) => merkmal(el) === m);
+    if (gleich.length === 1) {
+      try {
+        gleich[0].focus({ preventScroll: true });
+      } catch (x) {
+        /* nichts */
+      }
+    }
+  }
+
+  // Strg+Z gleich nach dem Leeren holt den Text zurück
+  taste(e) {
+    const el = e.target;
+    if (!el || el._pebsLeerAlt === undefined || el.value !== "") return;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== "z") return;
+    e.preventDefault();
+    const alt = el._pebsLeerAlt;
+    delete el._pebsLeerAlt;
+    el.value = alt;
+    const offen = el._pebsLeerOffen;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    if (!offen) el.dispatchEvent(new Event("change", { bubbles: true })); // war das Leeren schon gemeldet, auch das Zurückholen
+  }
+
+  // Maus über dem ✕: Hand als Zeiger, ✕ dunkler
+  zeiger(e) {
+    const el = e && e.pointerType === "mouse" && PebsLeeren.feld(e.target) && this.sichtbar(e.target, e) && this.imX(e.target, e)
+      ? e.target : null;
+    if (el === this.ueber) return;
+    if (this.ueber) this.ueber.removeAttribute("data-pebs-x-ueber");
+    this.ueber = el;
+    if (el) el.setAttribute("data-pebs-x-ueber", "");
+  }
+
+  static stil() {
+    const bild = (deckung) => `url("data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='10' fill='#7a7a7a' fill-opacity='${deckung}'/>`
+      + "<path d='M8.2 8.2l7.6 7.6M15.8 8.2l-7.6 7.6' stroke='#fff' stroke-width='2.2' stroke-linecap='round'/></svg>")}")`;
+    const v = '[data-pebs-x]:not([data-pebs-x="aus"]):not(:placeholder-shown):read-write';
+    const zu = (z) => [`${v}:is(:focus, [data-pebs-x="suche"])${z}`];
+    const ueber = (z) => [`${v}:hover${z}`];
+    const regel = (sel, inhalt) => `${sel.join(", ")} { ${inhalt} }`;
+    const an = `padding-right:30px !important; background-image:${bild(0.6)} !important; background-repeat:no-repeat !important;
+      background-size:18px 18px !important; background-position:right 7px center !important; background-origin:padding-box !important;`;
+    const eng = "padding-right:24px !important; background-size:15px 15px !important; background-position:right 5px center !important;";
+    const oben = "background-position:right calc(7px + var(--pebs-x-rb, 0px)) top 7px !important;";
+    const ohneDreher = "-webkit-appearance:none; appearance:none; margin:0;";
+    return `
+      ${regel(zu(""), an)}
+      ${regel(zu("[data-pebs-x-eng]"), eng)}
+      ${regel(zu("").map((s) => `textarea${s}`), oben)}
+      ${regel(zu("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+      @media (any-hover: hover) {
+        ${regel(ueber(""), an)}
+        ${regel(ueber("[data-pebs-x-eng]"), eng)}
+        ${regel(ueber("").map((s) => `textarea${s}`), oben)}
+        ${regel(ueber("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+        ${v}[data-pebs-x-ueber] { cursor:pointer !important; background-image:${bild(0.9)} !important; }
+      }
+      textarea[data-pebs-x]:not([data-pebs-x="aus"]):read-write { padding-right:30px !important; }
+      input[type="search"][data-pebs-x]:not([data-pebs-x="aus"])::-webkit-search-cancel-button { -webkit-appearance:none; appearance:none; display:none; }
+    `;
+  }
+}
+PebsLeeren.TYPEN = ["text", "search", "number", "email", "url", "tel", "password"];
+PebsLeeren.gebunden = new WeakMap();
+// ------------------------------------------------------------------ Ende „✕ zum Leeren“
+
+// ------------------------------------------------------------------ Markieren und kopieren (gleich in allen peBs-Karten)
+// Home Assistant sperrt im Dashboard das Markieren (hui-root: user-select:none). Der Baustein macht Texte und Zahlen der
+// Karte wieder markierbar (am Handy lange drücken, am Rechner ziehen oder doppelklicken); Knöpfe, Reiter und Schalter
+// bleiben ausgenommen. Solange etwas markiert oder ein Zettel offen ist, hält halten() das Neuzeichnen an und holt es
+// danach nach. Der Klick am Ende einer Markierung löst nichts aus. In Diagrammen öffnet ein Tipp auf einen Teil mit
+// data-tip (HTML) oder SVG-<title> einen Zettel mit den Werten: Er bleibt stehen, bis woanders getippt wird, lässt sich
+// markieren und kopiert mit „Kopieren“ alles. zeigen(html|{text}, ereignis, element[, behaelter]) öffnet ihn auch für eigene Tooltips.
+// Optionen: nurIn = nur diese Teile markierbar, tips = eigene Tooltips der Karte (bei offenem Zettel ausgeblendet),
+// aktionen = weitere Teile, die selbst etwas tun (dort kein Zettel), titel = auch der Hinweistext (title) von HTML-Teilen.
+class PebsMarkieren {
+  constructor(wurzel, optionen = {}) {
+    this.wurzel = wurzel;
+    this.opt = optionen;
+    this.wartet = new Map(); // aufgeschobenes Neuzeichnen, je Aufruf nur das letzte
+    this.zettelEl = null;
+    this.tippsBlatt = null;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsMarkieren.stil(optionen));
+      const neu = [blatt];
+      if (optionen.tips) {
+        this.tippsBlatt = new CSSStyleSheet();
+        this.tippsBlatt.replaceSync(`${optionen.tips} { visibility:hidden !important; }`);
+        this.tippsBlatt.disabled = true;
+        neu.push(this.tippsBlatt);
+      }
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), ...neu];
+    } catch (e) {
+      /* ältere Browser: ohne eigenen Stil */
+    }
+    if (!wurzel || typeof wurzel.addEventListener !== "function") return; // ohne echtes DOM (Tests)
+    wurzel.addEventListener("pointerdown", (e) => this._runter(e), true);
+    wurzel.addEventListener("click", (e) => this._klickVorher(e), true);
+    wurzel.addEventListener("click", (e) => this._klickNachher(e));
+    PebsMarkieren.global();
+  }
+
+  static stil(o) {
+    return `${o.nurIn || ":host"} { -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
+    ${PebsMarkieren.NICHT_MARKIERBAR} { -webkit-user-select:none; user-select:none; }
+    input, textarea, [contenteditable]:not([contenteditable="false"]) { -webkit-user-select:text; user-select:text; }
+    .pebs-mk-zettel { position:absolute; z-index:30; box-sizing:border-box; min-width:130px; max-width:min(300px, calc(100% - 8px));
+      padding:8px 10px 6px; border-radius:10px; border:1px solid var(--divider-color, #ddd); text-align:left; white-space:normal;
+      background:var(--card-background-color, var(--ha-card-background, #fff)); color:var(--primary-text-color, #212121);
+      box-shadow:0 4px 14px rgba(0,0,0,.22); font-size:.82rem; line-height:1.4; font-weight:normal; letter-spacing:normal;
+      -webkit-user-select:text; user-select:text; pointer-events:auto; cursor:auto; }
+    .pebs-mk-inhalt { overflow-wrap:anywhere; }
+    .pebs-mk-inhalt.pebs-mk-text { white-space:pre-line; }
+    .pebs-mk-leiste { display:flex; justify-content:flex-end; gap:6px; margin-top:6px; }
+    .pebs-mk-zettel button { all:unset; display:inline-flex; align-items:center; box-sizing:border-box; padding:3px 10px; min-height:26px;
+      border-radius:13px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.78rem; line-height:1.2;
+      color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
+    .pebs-mk-zettel button:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+    .pebs-mk-zettel button.pebs-mk-zu { color:var(--secondary-text-color, #727272); }`;
+  }
+
+  // Markierter Text in dieser Karte?
+  markiert() {
+    let s = null;
+    try {
+      s = this.wurzel.getSelection ? this.wurzel.getSelection() : document.getSelection();
+    } catch (e) {
+      s = null;
+    }
+    if (!s || s.isCollapsed || !s.rangeCount || !String(s).trim()) return false;
+    const drin = (n) => !!n && (n === this.wurzel.host || this.wurzel.contains(n));
+    if (drin(s.anchorNode) || drin(s.focusNode)) return true;
+    try {
+      const r = s.getComposedRanges ? s.getComposedRanges({ shadowRoots: [this.wurzel] })[0] : null;
+      return !!r && (drin(r.startContainer) || drin(r.endContainer));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  belegt() {
+    if (this.zettelEl && !this.zettelEl.isConnected) this.zettelZu(false);
+    return !!this.zettelEl || this.markiert();
+  }
+
+  // Am Anfang des Neuzeichnens: if (this._mk.halten(() => this._render())) return; – später kommt jeder Aufruf einmal dran
+  halten(weiter) {
+    if (!this.belegt()) return false;
+    const k = String(weiter);
+    this.wartet.delete(k);
+    this.wartet.set(k, weiter);
+    PebsMarkieren.wartende.add(this);
+    return true;
+  }
+
+  nachholen() {
+    if (PebsMarkieren.unten || this.belegt()) return;
+    PebsMarkieren.wartende.delete(this);
+    const alle = [...this.wartet.values()];
+    this.wartet.clear();
+    alle.forEach((f) => {
+      try {
+        f();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  }
+
+  // Knopf antippen beendet die Markierung, damit er wirkt; in Text tippen erledigt der Browser selbst
+  _runter(e) {
+    if (e.button || !this.markiert()) return;
+    let weg = !!this.opt.nurIn;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.matches(PebsMarkieren.STEUERUNG)) {
+        weg = true;
+        break;
+      }
+      const st = getComputedStyle(el);
+      const us = st.userSelect || st.webkitUserSelect;
+      if (us && us !== "auto") {
+        weg = us === "none";
+        break;
+      }
+    }
+    if (weg) {
+      try {
+        document.getSelection().removeAllRanges();
+      } catch (e2) {
+        /* nichts */
+      }
+    }
+  }
+
+  // Ende einer Markierung (ziehen, doppelt oder dreifach klicken): nicht auf- und zuklappen oder auswählen
+  _klickVorher(e) {
+    if (e.button || !this.markiert()) return;
+    let zusammenfassung = false;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.matches(PebsMarkieren.STEUERUNG)) return;
+      if (el.localName === "summary") zusammenfassung = true;
+    }
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (zusammenfassung) e.preventDefault();
+  }
+
+  _klickNachher(e) {
+    if (e.button || this.markiert()) return;
+    let quelle = null;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.classList.contains("pebs-mk-zettel") || el.matches(PebsMarkieren.AKTION)) return;
+      if (this.opt.aktionen && el.matches(this.opt.aktionen)) return;
+      if (!quelle) quelle = PebsMarkieren.quelle(el, this.opt.titel);
+    }
+    if (!quelle) return;
+    // erst nach den Klick-Handlern der Karte: zeichnet sie dabei neu, war es eine Aktion – dann kein Zettel
+    const pfad = e.composedPath();
+    const ort = { clientX: e.clientX, clientY: e.clientY, composedPath: () => pfad };
+    setTimeout(() => {
+      if (quelle.el.isConnected && !this.markiert()) {
+        this.zeigen(quelle.html != null ? quelle.html : { text: quelle.text }, ort, quelle.el);
+      }
+    }, 0);
+  }
+
+  static quelle(el, mitTitel) {
+    const tip = el.getAttribute("data-tip");
+    if (tip && tip.trim()) return { el, html: tip };
+    if (typeof SVGElement !== "undefined" && el instanceof SVGElement) {
+      const t = [...el.children].find((k) => k.localName === "title");
+      const text = t ? t.textContent.trim() : "";
+      if (text) return { el, text };
+    }
+    const titel = mitTitel ? (el.getAttribute("title") || "").trim() : "";
+    return titel ? { el, text: titel } : null;
+  }
+
+  // Zettel mit den Werten (html: Text mit HTML der Karte, sonst { text }); behaelter: wohin (auch die Wurzel selbst)
+  zeigen(inhaltWert, ereignis, el, behaelter) {
+    this.zettelZu(false);
+    const pfad = ereignis && ereignis.composedPath ? ereignis.composedPath() : [];
+    // Kind ohne eigenes Schatten-DOM (dort würde der Zettel nicht gezeigt), sonst die Wurzel selbst
+    const ohne = (x) => x && x.nodeType === 1 && !x.shadowRoot && !/^(style|link|script|template)$/.test(x.localName);
+    behaelter = behaelter
+      || pfad.find((x) => x && x.localName === "ha-card" && this.wurzel.contains(x))
+      || (el && el.closest && el.closest("ha-card"))
+      || this.wurzel.querySelector("ha-card")
+      || [...this.wurzel.children].find(ohne)
+      || this.wurzel;
+    const mass = behaelter.host || behaelter; // an der Wurzel selbst: an der Karte messen
+    const z = document.createElement("div");
+    z.className = "pebs-mk-zettel";
+    z.setAttribute("role", "dialog");
+    z.setAttribute("aria-label", "Werte");
+    z.innerHTML = '<div class="pebs-mk-inhalt"></div><div class="pebs-mk-leiste">'
+      + '<button type="button" class="pebs-mk-kopieren">Kopieren</button>'
+      + '<button type="button" class="pebs-mk-zu" title="Schließen" aria-label="Schließen">✕</button></div>';
+    const inhalt = z.firstElementChild;
+    if (typeof inhaltWert === "string") inhalt.innerHTML = inhaltWert;
+    else {
+      inhalt.textContent = (inhaltWert && inhaltWert.text) || "";
+      inhalt.classList.add("pebs-mk-text");
+    }
+    z.querySelector(".pebs-mk-kopieren").addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const k = ev.currentTarget;
+      const ok = await PebsMarkieren.kopieren(inhalt.innerText.trim());
+      k.textContent = ok ? "✓ Kopiert" : "✗ Nicht kopiert";
+      clearTimeout(k._uhr);
+      k._uhr = setTimeout(() => { k.textContent = "Kopieren"; }, 1800);
+    });
+    z.querySelector(".pebs-mk-zu").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.zettelZu();
+    });
+    if (getComputedStyle(mass).position === "static") mass.style.position = "relative";
+    behaelter.appendChild(z);
+    this.zettelEl = z;
+    PebsMarkieren.offen.add(this);
+    if (this.tippsBlatt) this.tippsBlatt.disabled = false;
+    this._legen(z, mass, ereignis, el);
+  }
+
+  _legen(z, b, e, el) {
+    const er = el && el.getBoundingClientRect ? el.getBoundingClientRect() : b.getBoundingClientRect();
+    const x = e && e.clientX ? e.clientX : er.left + er.width / 2;
+    const y = e && e.clientY ? e.clientY : er.top + er.height / 2;
+    const br = b.getBoundingClientRect();
+    const ox = br.left + b.clientLeft;
+    const oy = br.top + b.clientTop;
+    const zb = z.offsetWidth;
+    const zh = z.offsetHeight;
+    const bb = b.clientWidth;
+    const bh = b.clientHeight;
+    const links = Math.max(4, Math.min(x - ox - zb / 2, bb - zb - 4));
+    let oben = y - oy + 16;
+    if (oben + zh > bh - 4 && y - oy - zh - 16 >= 4) oben = y - oy - zh - 16;
+    const st = getComputedStyle(b);
+    const schneidet = st.overflowX !== "visible" || st.overflowY !== "visible";
+    if (schneidet && (oben + zh > bh - 2 || oben < 2 || zb > bb - 8)) {
+      // Karte zu klein und schneidet ab: über allem am Bildschirm festmachen
+      z.style.position = "fixed";
+      const fl = Math.max(4, Math.min(x - zb / 2, window.innerWidth - zb - 4));
+      const fo = y + 16 + zh > window.innerHeight - 4 ? Math.max(4, y - zh - 16) : y + 16;
+      z.style.left = `${fl}px`;
+      z.style.top = `${fo}px`;
+      const ist = z.getBoundingClientRect(); // ein Vorfahr mit transform verschiebt „fixed“ – ausgleichen
+      z.style.left = `${2 * fl - ist.left}px`;
+      z.style.top = `${2 * fo - ist.top}px`;
+      return;
+    }
+    z.style.left = `${links}px`;
+    z.style.top = `${oben}px`;
+  }
+
+  zettelZu(nachholen = true) {
+    if (this.zettelEl) this.zettelEl.remove();
+    this.zettelEl = null;
+    PebsMarkieren.offen.delete(this);
+    if (this.tippsBlatt) this.tippsBlatt.disabled = true;
+    if (nachholen) PebsMarkieren.spaeter();
+  }
+
+  static async kopieren(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {
+      /* weiter mit dem alten Weg */
+    }
+    const feld = document.createElement("textarea");
+    feld.value = text;
+    feld.setAttribute("readonly", "");
+    feld.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    document.body.appendChild(feld);
+    feld.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (e) {
+      ok = false;
+    }
+    feld.remove();
+    return ok;
+  }
+
+  static spaeter(ms = 150) {
+    clearTimeout(PebsMarkieren.uhr);
+    PebsMarkieren.uhr = setTimeout(() => [...PebsMarkieren.wartende].forEach((m) => m.nachholen()), ms);
+  }
+
+  static global() {
+    if (PebsMarkieren.bereit || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    PebsMarkieren.bereit = true;
+    document.addEventListener("selectionchange", () => PebsMarkieren.spaeter());
+    window.addEventListener("pointerdown", (e) => {
+      PebsMarkieren.unten = true;
+      const pfad = e.composedPath();
+      [...PebsMarkieren.offen].forEach((m) => {
+        if (!pfad.includes(m.zettelEl)) m.zettelZu();
+      });
+      // Tipp außerhalb einer wartenden Karte beendet deren Markierung – wo nichts markierbar ist, hebt der Browser
+      // sie sonst nicht auf und die Karte bliebe angehalten
+      if (!e.button) {
+        [...PebsMarkieren.wartende].forEach((m) => {
+          if (!pfad.includes(m.wurzel.host) && m.markiert()) {
+            try {
+              document.getSelection().removeAllRanges();
+            } catch (e2) {
+              /* nichts */
+            }
+          }
+        });
+      }
+    }, true);
+    const hoch = () => {
+      PebsMarkieren.unten = false;
+      PebsMarkieren.spaeter(300);
+    };
+    window.addEventListener("pointerup", hoch, true);
+    window.addEventListener("pointercancel", hoch, true);
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") [...PebsMarkieren.offen].forEach((m) => m.zettelZu());
+    }, true);
+  }
+}
+PebsMarkieren.wartende = new Set();
+PebsMarkieren.offen = new Set();
+PebsMarkieren.unten = false;
+PebsMarkieren.LEER = { halten: () => false, zeigen() {}, zettelZu() {}, markiert: () => false };
+PebsMarkieren.STEUERUNG = "button, a[href], input, select, textarea, label, option, [role=tab], [role=link], [role=menuitem], "
+  + "[role=option], [role=checkbox], [role=switch], [role=slider], [contenteditable]:not([contenteditable=false]), ha-icon-button, "
+  + "ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-select, ha-textfield, ha-slider, ha-formfield";
+PebsMarkieren.AKTION = `${PebsMarkieren.STEUERUNG}, summary, [role=button], [data-aktion], [data-action], [data-a], [data-tab], [data-pick], [onclick]`;
+PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [role=switch], [role=checkbox], [draggable=true], "
+  + "ha-icon, ha-svg-icon, ha-state-icon, ha-icon-button, ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-slider, ha-select";
+// ------------------------------------------------------------------ Ende „Markieren und kopieren“
+
+class PebsNewsKarte extends HTMLElement {
+  // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
+  get _sp() {
+    if (!this.__sp) this.__sp = new PebsSpeichern(this.shadowRoot);
+    return this.__sp;
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    PebsPosition.anbinden(this.shadowRoot);
+    this._mk = new PebsMarkieren(this.shadowRoot);
+    PebsLeeren.anbinden(this.shadowRoot);
+    PebsAktualisieren.anbinden(this.shadowRoot);
+    this._d = null;
+    this._fehler = "";
+    this._tab = "liste"; // liste oder einstellungen
+    this._bereich = "alle"; // alle, umkreis oder Kennung eines Themas
+    this._kat = ""; // leer: alle Kategorien
+    this._filter = "alle";
+    try { const f = localStorage.getItem(`${DOMAIN}_filter`); if (f in FILTER) this._filter = f; } catch (_e) { /* ohne Speicher: Alle */ }
+    this._sort = "neueste";
+    this._gruppe = "tag";
+    try {
+      const s = localStorage.getItem(`${DOMAIN}_sort`), g = localStorage.getItem(`${DOMAIN}_gruppe`);
+      if (s in SORTIERUNG) this._sort = s;
+      if (g in GRUPPEN) this._gruppe = g;
+    } catch (_e) { /* ohne Speicher: neueste zuerst, nach Tag */ }
+    this._ganzeGruppe = new Set(); // Kategorien, die ganz ausgeklappt sind
+    this._suche = "";
+    this._anzahl = 30;
+    this._auf = ""; // aufgeklappter Artikel
+    this._texte = new Map(); // geholte Artikeltexte
+    this._bleibt = new Set(); // eben gelesen: bleibt unter „Neu“ stehen, bis man die Ansicht wechselt
+    this._frage = false;
+    this._thema = ""; // Eintrag der Wortliste, der gerade geändert wird
+    this._aus = {}; // je Formular: Schalter Finden/Ausschließen, solange nicht gespeichert
+    this._treffer = null; // Ergebnis der Ortssuche
+    this._offen = new Set();
+    this._teile = {};
+    this._gebaut = false;
+    const w = this.shadowRoot;
+    w.addEventListener("toggle", (e) => {
+      const n = e.target?.dataset?.offen;
+      if (n) { if (e.target.open) this._offen.add(n); else this._offen.delete(n); }
+    }, true);
+    w.addEventListener("error", (e) => { if (e.target?.localName === "img") e.target.classList.add("weg"); }, true); // Bild nicht ladbar
+    w.addEventListener("click", (e) => this._klick(e));
+    w.addEventListener("change", (e) => { if (e.target?.dataset?.sofort) this._sofort(e.target);
+      const wahl = e.target?.dataset?.ansicht;
+      if (wahl) {
+        const wert = e.target.value;
+        try { localStorage.setItem(`${DOMAIN}_${wahl}`, wert); } catch (_e) { /* ohne Speicher */ }
+        e.target.blur();
+        this._wechseln({ [`_${wahl}`]: wert });
+      }
+    });
+    w.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target?.localName === "input") e.target.closest("[data-form]")?.querySelector("button[data-haupt]")?.click();
+    });
+    w.addEventListener("input", (e) => {
+      if (e.target?.id === "suche") { this._suche = e.target.value; this._anzahl = 30; this._render(); }
+    });
+  }
+
+  static getStubConfig() { return {}; }
+
+  setConfig(config) { this._config = config || {}; this._start = false; }
+
+  getCardSize() { return 12; }
+
+  getGridOptions() { return { columns: "full", min_columns: 6 }; }
+
+  set hass(hass) {
+    const erst = !this._hass;
+    this._hass = hass;
+    if (erst) { this._laden(); this._abonnieren(); }
+  }
+
+  connectedCallback() {
+    if (this._hass && !this._abo) { this._laden(); this._abonnieren(); }
+    this._minute = setInterval(() => this._render(), 60000); // „vor 3 Min.“ läuft weiter
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._minute);
+    if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
+  }
+
+  async _laden() {
+    try {
+      this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      this._fehler = "";
+    } catch (e) {
+      this._fehler = e?.message || String(e);
+    }
+    if (this._d && !this._start) {
+      this._start = true;
+      const b = this._config?.bereich;
+      if (b) this._bereich = b === "umkreis" ? b : this._d.themen.find((t) => t.name === b || t.id === b)?.id || "alle";
+    }
+    if (this._d && !["alle", "umkreis"].includes(this._bereich) && !this._suchthemen().some((t) => t.id === this._bereich)) this._bereich = "alle";
+    this._render();
+  }
+
+  _abonnieren() {
+    if (!this._hass?.connection || this._abo) return;
+    this._abo = this._hass.connection.subscribeMessage(() => {
+      clearTimeout(this._neuUhr);
+      this._neuUhr = setTimeout(() => this._laden(), 300);
+    }, { type: `${DOMAIN}/abonnieren` }).catch(() => { this._abo = null; });
+  }
+
+  async _dienst(name, daten = {}) {
+    const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: name, service_data: daten, return_response: true });
+    await this._laden();
+    return r?.response || {};
+  }
+
+  // ------------------------------------------------------------ Auswahl
+
+  _suchthemen() { return (this._d?.themen || []).filter((t) => t.allgemein && !t.ausschliessen); }
+
+  _imBereich(a, b = this._bereich) { return b === "alle" || (b === "umkreis" ? a.orte.length > 0 : a.themen.includes(b)); }
+
+  _imFilter(a) { return this._filter === "alle" || (this._filter === "gemerkt" ? a.gemerkt : this._filter === "gelesen" ? a.gelesen : !a.gelesen || this._bleibt.has(a.id)); }
+
+  /* Eben Gelesenes bleibt beim Sortieren stehen, wo es war */
+  _alsNeu(a) { return !a.gelesen || this._bleibt.has(a.id); }
+
+  _sortiert(liste) {
+    const zeit = (a) => new Date(a.datum).getTime();
+    return [...liste].sort((a, b) => (this._sort === "neu" ? this._alsNeu(b) - this._alsNeu(a) : 0) || (this._sort === "aelteste" ? zeit(a) - zeit(b) : zeit(b) - zeit(a)));
+  }
+
+  _liste(ohneKat) {
+    const worte = norm(this._suche).split(/\s+/).filter(Boolean);
+    return this._d.artikel.filter((a) => {
+      if (!this._imBereich(a) || !this._imFilter(a) || (!ohneKat && this._kat && a.kategorie !== this._kat)) return false;
+      if (!worte.length) return true;
+      const t = norm(`${a.titel} ${a.teaser} ${a.quelle} ${a.orte.join(" ")}`);
+      return worte.every((x) => t.includes(x));
+    });
+  }
+
+  _wechseln(neu) {
+    Object.assign(this, { _anzahl: 30, _auf: "", _frage: false }, neu);
+    this._bleibt.clear();
+    this._ganzeGruppe.clear();
+    this._render();
+  }
+
+  // ------------------------------------------------------------ Zeichnen
+
+  _render() {
+    if (!this._hass) return;
+    if (this._mk.halten(() => this._render())) return;
+    const w = this.shadowRoot;
+    if (!this._gebaut) {
+      w.innerHTML = `<style>${this._css()}</style><ha-card><div id="kopf"></div><div id="stand"></div><div id="wahl"></div><div id="such"></div><div id="kats"></div><div id="leiste"></div><div id="inhalt"></div><div id="erkl"></div></ha-card>`;
+      this._gebaut = true;
+      this._teile = {};
+    }
+    const d = this._d, liste = !!d && this._tab === "liste";
+    this._setzen("kopf", this._kopf());
+    this._setzen("stand", d ? this._stand() : "");
+    this._setzen("wahl", liste ? this._wahl() : "");
+    this._setzen("such", liste && d.artikel.length ? `<input id="suche" type="search" placeholder="In den Artikeln suchen" aria-label="In den Artikeln suchen">` : "");
+    this._setzen("kats", liste ? this._kats() : "");
+    this._setzen("leiste", liste ? this._leiste() : "");
+    this._setzen("inhalt", !d ? (this._fehler ? this._hinweis("fehler", "mdi:alert-circle-outline", `<b>${HERKUNFT} antwortet nicht.</b><br>${esc(this._fehler)}`) : `<p class="leise">Wird geladen …</p>`)
+      : liste ? this._artikelListe() : this._einstellungen());
+    this._setzen("erkl", d ? this._erklaerungen() : "");
+  }
+
+  /* Bereich nur neu setzen, wenn sich sein HTML geändert hat und niemand gerade darin tippt */
+  _setzen(id, html) {
+    const el = this.shadowRoot.getElementById(id);
+    if (!el || this._teile[id] === html) return;
+    const aktiv = this.shadowRoot.activeElement;
+    if (aktiv && el.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName) && html) return;
+    // Angefangene Eingaben überstehen das Neuzeichnen
+    const alt = new Map([...el.querySelectorAll("[data-start]")].map((f) => [f.dataset.feld, f]));
+    el.innerHTML = html;
+    for (const f of el.querySelectorAll("[data-start]")) {
+      const v = alt.get(f.dataset.feld);
+      if (!v) continue;
+      if (f.type === "checkbox") { if (String(v.checked) !== v.dataset.start) f.checked = v.checked; }
+      else if (v.value !== v.dataset.start) f.value = v.value;
+    }
+    this._teile[id] = html;
+  }
+
+  _hinweis(art, icon, html) { return `<div class="hinweis ${art}"><ha-icon icon="${icon}"></ha-icon><div>${html}</div></div>`; }
+
+  _kopf() {
+    const d = this._d, liste = this._tab === "liste", neu = d ? d.artikel.filter((a) => !a.gelesen).length : 0;
+    return `<div class="kopf"><div class="titel"><ha-icon icon="mdi:newspaper-variant-multiple-outline"></ha-icon><span>${esc(this._config?.titel || HERKUNFT)}</span>${liste && neu ? `<span class="gesamt">${zahl(neu)} neu</span>` : ""}</div><div class="knoepfe">
+      ${liste && d ? `<button type="button" class="knopf flach klein" data-pebs-ak${d.laeuft ? `="laeuft"` : ""} data-aktion="aktualisieren" title="Jetzt nach neuen Artikeln suchen"><ha-icon icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button>` : ""}
+      <button type="button" class="knopf flach klein" data-aktion="tab" ${liste ? `aria-label="Wörter, Umkreis und Einstellungen" title="Wörter, Umkreis und Einstellungen"` : ""}><ha-icon icon="${liste ? "mdi:cog-outline" : "mdi:arrow-left"}"></ha-icon>${liste ? "" : "<span>Zurück</span>"}</button></div></div>`;
+  }
+
+  _stand() {
+    const d = this._d, l = d.laeuft;
+    const p = l && l.von ? Math.round((l.fertig / l.von) * 100) : 0;
+    return `<p class="leise stand">${l ? (l.schritt === "suche" ? "Sucht nach neuen Artikeln …" : `Liest Artikel: ${zahl(l.fertig)} von ${zahl(l.von)}`) : `Letzte Suche: ${zeitpunkt(d.am)}`}</p>
+      ${l?.von ? `<div class="fortschritt" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><span style="width:${p}%"></span></div>` : ""}
+      ${d.fehler && !l ? this._hinweis("fehler", "mdi:alert-circle-outline", esc(d.fehler)) : ""}
+      ${d.lokal.an && d.lokal.fehler ? this._hinweis("fehler", "mdi:map-marker-alert-outline", `<b>Umkreis:</b> ${esc(d.lokal.fehler)}`) : ""}`;
+  }
+
+  _wahl() {
+    const d = this._d;
+    const knopf = (id, icon, text) => {
+      const n = d.artikel.filter((a) => !a.gelesen && this._imBereich(a, id)).length;
+      return `<button type="button" class="chip gross${this._bereich === id ? " an" : ""}" data-aktion="bereich" data-bereich="${esc(id)}" aria-pressed="${this._bereich === id}">${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}<span>${esc(text)}</span>${n ? `<i title="${n} neue">${zahl(n)}</i>` : ""}</button>`;
+    };
+    return `<div class="chips" role="group" aria-label="Bereich">${knopf("alle", "", "Alle")}${d.lokal.an ? knopf("umkreis", "mdi:map-marker-radius", `Lokalnews ${zahl(d.lokal.radius, 1)} km`) : ""}${this._suchthemen().map((t) => knopf(t.id, "", t.name)).join("")}
+      <button type="button" class="chip gross plus" data-aktion="neues-thema"><ha-icon icon="mdi:plus"></ha-icon><span>Wort</span></button></div>`;
+  }
+
+  _kats() {
+    const d = this._d, je = {}, neue = {};
+    for (const a of this._liste(true)) { je[a.kategorie] = (je[a.kategorie] || 0) + 1; if (!a.gelesen) neue[a.kategorie] = (neue[a.kategorie] || 0) + 1; }
+    const da = Object.keys(d.kategorien).filter((k) => je[k] || k === this._kat);
+    if (da.length < 2 && !this._kat) return "";
+    return `<div class="chips" role="group" aria-label="Kategorie">${this._kat ? `<button type="button" class="chip" data-aktion="kat" data-kat=""><ha-icon icon="mdi:close"></ha-icon><span>Alle Kategorien</span></button>` : ""}${da.map((k) => `<button type="button" class="chip${this._kat === k ? " an" : ""}" data-aktion="kat" data-kat="${k}" aria-pressed="${this._kat === k}"><ha-icon icon="${KATEGORIE[k][0]}" style="color:${this._kat === k ? "inherit" : `var(--k-${k})`}"></ha-icon><span>${esc(d.kategorien[k])}</span>${neue[k] ? `<i title="${neue[k]} neue">${zahl(neue[k])}</i>` : ""}</button>`).join("")}</div>`;
+  }
+
+  _leiste() {
+    const d = this._d, neu = this._liste().filter((a) => !a.gelesen).length;
+    if (!d.artikel.length) return "";
+    const wahl = (name, texte, wert, titel) => `<select data-ansicht="${name}" aria-label="${titel}" title="${titel}">${Object.entries(texte).map(([id, t]) => `<option value="${id}"${id === wert ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+    const wo = this._kat ? d.kategorien[this._kat] : "";
+    return `<div class="leiste">${wahl("sort", SORTIERUNG, this._sort, "Sortieren")}${wahl("gruppe", GRUPPEN, this._gruppe, "Gruppieren")}</div><div class="leiste"><div class="umschalter" role="group" aria-label="Anzeigen">${Object.entries(FILTER).map(([id, t]) => `<button type="button" class="${this._filter === id ? "an" : ""}" data-aktion="filter" data-filter="${id}" aria-pressed="${this._filter === id}">${t}</button>`).join("")}</div>
+      ${d.rueckgaengig ? `<button type="button" class="knopf flach klein" data-aktion="rueck"><ha-icon icon="mdi:undo"></ha-icon><span>Rückgängig (${zahl(d.rueckgaengig)})</span></button>` : ""}
+      ${neu ? (this._frage ? `<span class="frage">${zahl(neu)} als gelesen markieren? <button type="button" class="knopf klein" data-aktion="alle-ja">Ja</button><button type="button" class="knopf flach klein" data-aktion="alle-nein">Nein</button></span>`
+        : `<button type="button" class="knopf flach klein" data-aktion="alle"><ha-icon icon="mdi:check-all"></ha-icon><span>${wo ? `${esc(wo)}: alle` : "Alle"} gelesen</span></button>`) : ""}</div>`;
+  }
+
+  _artikelListe() {
+    const d = this._d, alle = this._sortiert(this._liste());
+    if (!d.lokal.an && !this._suchthemen().length) return this._hinweis("", "mdi:information-outline", `<b>Noch nichts zu suchen.</b><br>Lege über „+ Wort“ ein Suchwort an oder schalte hinter dem Zahnrad den Umkreis ein.`);
+    if (!alle.length) {
+      const gefiltert = this._suche || this._kat;
+      return this._hinweis("", d.laeuft ? "mdi:magnify" : "mdi:check-circle-outline", d.laeuft && !d.artikel.length ? "Die erste Suche läuft. Das dauert ein paar Minuten, Artikel erscheinen nach und nach."
+        : gefiltert ? "Dazu gibt es keinen Artikel." : this._filter === "neu" ? "Alles gelesen." : this._filter === "gelesen" ? "Hier ist noch nichts gelesen." : this._filter === "gemerkt" ? "Noch nichts gemerkt." : "Zurzeit gibt es hier keine Artikel.");
+    }
+    // Überschrift mit der Zahl der neuen Artikel; „Alle gelesen“ gilt nur für diese Gruppe
+    const kopf = (schluessel, text, liste, icon = "") => {
+      const neu = liste.filter((a) => !a.gelesen).length;
+      return `<div class="gruppe"><h2>${icon}${esc(text)}${neu ? `<span class="gesamt">${zahl(neu)} neu</span>` : ""}</h2>${neu ? `<button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen</span></button>` : ""}</div>`;
+    };
+    if (this._gruppe === "kategorie" && !this._kat) {
+      return Object.keys(d.kategorien).map((k) => {
+        const liste = alle.filter((a) => a.kategorie === k), ganz = this._ganzeGruppe.has(k) || liste.length <= JE_GRUPPE + 1;
+        if (!liste.length) return "";
+        return kopf(`k:${k}`, d.kategorien[k], liste, `<ha-icon icon="${KATEGORIE[k][0]}" style="color:var(--k-${k})"></ha-icon>`) + (ganz ? liste : liste.slice(0, JE_GRUPPE)).map((a) => this._zeile(a)).join("")
+          + (ganz ? "" : `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="gruppe-ganz" data-gruppe="${k}">Alle ${zahl(liste.length)} zeigen</button></div>`);
+      }).join("");
+    }
+    const inGruppe = (a) => this._gruppenName(a);
+    let letzter = "";
+    const zeilen = alle.slice(0, this._anzahl).map((a) => {
+      const t = inGruppe(a), h = t && t !== letzter ? kopf(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t)) : "";
+      letzter = t;
+      return h + this._zeile(a);
+    }).join("");
+    const mehr = alle.length - this._anzahl;
+    return zeilen + (mehr > 0 ? `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="mehr">${Math.min(mehr, 30)} weitere zeigen (noch ${zahl(mehr)})</button></div>` : "");
+  }
+
+  /* Bei „Neue Artikel oben“ wären Tage doppelt – dann heißen die Gruppen Neu und Gelesen */
+  _gruppenName(a) { return this._gruppe !== "tag" ? "" : this._sort === "neu" ? (this._alsNeu(a) ? "Neu" : "Gelesen") : tag(a.datum); }
+
+  _marke(a) { const [icon] = KATEGORIE[a.kategorie]; return `<span class="marke" style="--k:var(--k-${a.kategorie})"><ha-icon icon="${icon}"></ha-icon>${esc(this._d.kategorien[a.kategorie])}</span>`; }
+
+  _zeile(a) {
+    const auf = this._auf === a.id, neu = !a.gelesen;
+    const themen = this._d.themen.filter((t) => a.themen.includes(t.id)).map((t) => t.name);
+    const wo = [a.orte.length ? `${a.orte[0]}${a.km === null ? "" : ` (${zahl(a.km, a.km < 10 ? 1 : 0)} km)`}` : "", ...themen].filter(Boolean);
+    return `<article class="artikel${neu ? " neu" : ""}${auf ? " auf" : ""}" data-id="${esc(a.id)}"><button type="button" class="zeile" data-aktion="auf" data-artikel="${esc(a.id)}" aria-expanded="${auf}">
+      ${web(a.bild) && !auf ? `<span class="bild"><img src="${esc(a.bild)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>` : ""}
+      <span class="z-text"><span class="oben">${neu ? `<span class="neu-marke">NEU</span>` : ""}${this._marke(a)}${a.gemerkt ? `<ha-icon class="stern" icon="mdi:bookmark" title="Gemerkt"></ha-icon>` : ""}</span>
+      <b>${esc(a.titel)}</b>${wo.length ? `<small class="wo"><ha-icon icon="${a.orte.length ? "mdi:map-marker" : "mdi:tag-outline"}"></ha-icon>${esc(wo.join(" · "))}</small>` : ""}</span>
+      <ha-icon class="pfeil" icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></button><p class="quelle"><a href="${esc(web(a.url))}" target="_blank" rel="noopener noreferrer" title="Artikel auf der Webseite öffnen">${esc(a.quelle)}<ha-icon icon="mdi:open-in-new"></ha-icon></a> · ${new Date(a.datum).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}, ${uhr(a.datum)} Uhr · ${alter(a.datum)}${a.auch.length ? ` · auch bei ${a.auch.length} anderen` : ""}</p>${auf ? this._ganz(a) : ""}</article>`;
+  }
+
+  _ganz(a) {
+    const t = this._texte.get(a.id);
+    let text = `<p class="leise">Wird geladen …</p>`;
+    if (t?.fehler) text = this._hinweis("fehler", "mdi:alert-circle-outline", esc(t.fehler));
+    else if (t) {
+      let html = "", liste = false;
+      for (const [art, s] of t.text) {
+        if ((art === "li") !== liste) { html += liste ? "</ul>" : "<ul>"; liste = !liste; }
+        html += { h: `<h3>${esc(s)}</h3>`, li: `<li>${esc(s)}</li>`, z: `<blockquote>${esc(s)}</blockquote>` }[art] || `<p>${esc(s)}</p>`;
+      }
+      text = html + (liste ? "</ul>" : "");
+    }
+    const id = esc(a.id);
+    return `<div class="ganz">${web(a.bild) ? `<img class="titelbild" src="${esc(a.bild)}" alt="" referrerpolicy="no-referrer">` : ""}
+      ${a.orte.length > 1 ? `<p class="leise">Orte: ${esc(a.orte.join(", "))}</p>` : ""}
+      ${a.ganz ? "" : this._hinweis("", "mdi:text-short", "Hier ist nur ein Auszug lesbar, der ganze Text steht auf der Webseite.")}<div class="text">${text}</div>
+      <div class="knoepfe"><a class="knopf klein" href="${esc(web(a.url))}" target="_blank" rel="noopener noreferrer"><ha-icon icon="mdi:open-in-new"></ha-icon><span>Quelle öffnen</span></a>
+      <button type="button" class="knopf flach klein" data-aktion="aendern" data-artikel="${id}" data-was="gemerkt" data-wert="${a.gemerkt ? 0 : 1}"><ha-icon icon="mdi:bookmark${a.gemerkt ? "-remove" : "-plus"}-outline"></ha-icon><span>${a.gemerkt ? "Nicht mehr merken" : "Merken"}</span></button>
+      <button type="button" class="knopf flach klein" data-aktion="aendern" data-artikel="${id}" data-was="gelesen" data-wert="0"><ha-icon icon="mdi:email-mark-as-unread"></ha-icon><span>Wieder neu</span></button>
+      ${this._admin ? `<button type="button" class="knopf flach klein" data-aktion="seite-aus" data-seite="${esc(a.rechner)}"><ha-icon icon="mdi:eye-off-outline"></ha-icon><span>${esc(a.rechner)} ausblenden</span></button>` : ""}
+      <button type="button" class="knopf flach klein" data-aktion="auf" data-artikel="${id}"><ha-icon icon="mdi:chevron-up"></ha-icon><span>Zuklappen</span></button></div>
+      ${a.auch.length ? `<p class="leise">Dieselbe Meldung bei: ${a.auch.map((x) => `<a href="${esc(web(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.quelle)}</a>`).join(", ")}</p>` : ""}</div>`;
+  }
+
+  // ------------------------------------------------------------ Einstellungen
+
+  get _admin() { return !!this._hass?.user?.is_admin; }
+
+  _einstellungen() {
+    const d = this._d, l = d.lokal, e = d.einstellungen, admin = this._admin;
+    const offen = (n) => `data-offen="${n}"${this._offen.has(n) ? " open" : ""}`;
+    const feld = (name, wert, platz, mehr = `type="text"`) => `<input ${mehr} data-feld="${name}" data-start="${esc(wert)}" value="${esc(wert)}" placeholder="${esc(platz)}">`;
+    const haken = (name, an, text) => `<label class="haken"><input type="checkbox" data-feld="${name}" data-start="${an}"${an ? " checked" : ""}> ${text}</label>`;
+    const thema = (t) => {
+      const id = t?.id || "neu", aus = this._aus[id] ?? !!t?.ausschliessen;
+      return `<div class="kasten" data-form data-key="${esc(id)}"><label>Ein oder mehrere Wörter, durch Komma getrennt${feld(`worte-${id}`, t?.worte.join(", ") || "", aus ? "z. B. Horoskop, Gewinnspiel" : "z. B. Borussia Dortmund, BVB")}</label>
+      <div class="regel"><div class="umschalter" role="group" aria-label="Finden oder ausschließen"><button type="button" class="${aus ? "" : "an"}" data-aktion="art" data-thema="${esc(id)}" data-aus="0" aria-pressed="${!aus}">Finden</button><button type="button" class="${aus ? "an aus" : ""}" data-aktion="art" data-thema="${esc(id)}" data-aus="1" aria-pressed="${aus}">Ausschließen</button></div>
+      ${haken(`lokal-${id}`, !!t?.lokal, "Lokalnews")}${haken(`allgemein-${id}`, t ? t.allgemein : true, "News allgemein")}</div>
+      <p class="leise">${aus ? "Artikel, in denen eines der Wörter vorkommt, erscheinen im angekreuzten Bereich nicht." : "<b>News allgemein:</b> sucht überall danach. <b>Lokalnews:</b> zeigt aus dem Umkreis nur noch Artikel mit einem dieser Wörter."}</p>
+      ${aus ? "" : `<label>Name des Knopfs (leer: erstes Wort)${feld(`name-${id}`, t && t.name !== t.worte[0] ? t.name : "", "z. B. BVB")}</label>`}
+      <div class="knoepfe"><button type="button" class="knopf klein" data-haupt data-aktion="thema-speichern" data-thema="${esc(t?.id || "")}">${t ? "Speichern" : "Hinzufügen"}</button>${t ? `<button type="button" class="knopf flach klein" data-aktion="thema-zu">Abbrechen</button><button type="button" class="knopf flach klein rot" data-aktion="thema-weg" data-thema="${esc(t.id)}">${this._frage === t.id ? "Wirklich löschen?" : "Löschen"}</button>` : ""}</div></div>`;
+    };
+    const zeile = (t) => this._thema === t.id ? thema(t) : `<div class="eintrag"><span><b>${esc(t.worte.join(", "))}</b><small><span class="art${t.ausschliessen ? " aus" : ""}"><ha-icon icon="mdi:${t.ausschliessen ? "minus-circle-outline" : "magnify"}"></ha-icon>${t.ausschliessen ? "Ausschließen" : "Finden"}</span> · ${[t.lokal ? "Lokalnews" : "", t.allgemein ? "News allgemein" : ""].filter(Boolean).join(" und ")}</small></span><button type="button" class="knopf flach klein" data-aktion="thema-auf" data-thema="${esc(t.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon><span>Ändern</span></button></div>`;
+    const themen = `<section id="themen"><h3><ha-icon icon="mdi:text-search"></ha-icon> Wörter</h3><p class="leise">Wonach gesucht wird und was wegbleiben soll, getrennt für Lokalnews und News allgemein.</p>
+      ${[...d.themen].sort((x, y) => x.ausschliessen - y.ausschliessen).map(zeile).join("")}
+      ${this._thema ? "" : `<h4>Neuer Eintrag</h4>${thema(null)}`}</section>`;
+    if (!admin) return `${themen}<p class="leise">Umkreis, Quellen und Einstellungen ändert ein Administrator.</p>`;
+    const umkreis = `<section><h3><ha-icon icon="mdi:map-marker-radius"></ha-icon> Lokalnews im Umkreis</h3><p class="leise">Alle Nachrichten aus der Gegend, egal zu welchem Thema.</p>
+      <label class="haken"><input type="checkbox" data-sofort="an"${l.an ? " checked" : ""}> Alle Nachrichten im Umkreis zeigen</label>
+      ${l.an ? `<div class="kasten"><p>Mittelpunkt: <b>${esc(l.name)}</b>${l.zuhause ? " (dein Zuhause in Home Assistant)" : ""}</p>
+      <div class="reihe" data-form>${feld("ort", "", "Anderer Ort oder Adresse", `type="search" aria-label="Mittelpunkt suchen"`)}<button type="button" class="knopf flach klein" data-haupt data-aktion="ort-suchen">Suchen</button>${l.zuhause ? "" : `<button type="button" class="knopf flach klein" data-aktion="zuhause">Zuhause nehmen</button>`}</div>
+      ${this._treffer ? (this._treffer.length ? this._treffer.map((o, i) => `<div class="eintrag"><span><b>${esc(o.name)}</b><small>${esc(o.genau)}</small></span><button type="button" class="knopf klein" data-aktion="ort-nehmen" data-nr="${i}">Nehmen</button></div>`).join("") : `<p class="leise">Kein Ort gefunden.</p>`) : ""}
+      <div class="reihe unten" data-form><label>Umkreis in Kilometern (0,5 bis 60)${feld("radius", String(l.radius).replace(".", ","), "12", `type="text" inputmode="decimal"`)}</label><button type="button" class="knopf klein" data-haupt data-aktion="radius">Speichern</button></div>
+      <details ${offen("orte")}><summary>${zahl(l.orte.length)} ${l.orte.length === 1 ? "Ort" : "Orte"} im Umkreis</summary><p class="leise">${l.orte.map((o) => `${esc(o.name)} (${zahl(o.km, 1)} km)`).join(", ") || "Die Orte werden noch geholt."}</p></details></div>` : ""}</section>`;
+    const kat = `<section><h3><ha-icon icon="mdi:shape-outline"></ha-icon> Kategorien</h3><p class="leise">Ohne Haken erscheinen Artikel dieser Kategorie nirgends.</p><div class="haken-liste">${Object.entries(d.kategorien).map(([k, n]) => `<label class="haken"><input type="checkbox" data-sofort="kategorie" data-kat="${k}"${e.ohne_kategorien.includes(k) ? "" : " checked"}> <ha-icon icon="${KATEGORIE[k][0]}" style="color:var(--k-${k})"></ha-icon> ${esc(n)}</label>`).join("")}</div></section>`;
+    const hand = d.quellen.filter((q) => q.von === "hand"), gefunden = d.quellen.filter((q) => q.von !== "hand");
+    const quelle = (q) => `<div class="eintrag"><label class="haken"><input type="checkbox" data-sofort="quelle" data-quelle="${esc(q.id)}"${q.an ? " checked" : ""}><span><b>${esc(q.name)}</b><small>${esc(q.url)}</small>${q.fehler ? `<small class="rot">${esc(q.fehler)}</small>` : ""}</span></label><button type="button" class="knopf flach klein" data-aktion="quelle-weg" data-quelle="${esc(q.id)}" aria-label="${esc(q.name)} entfernen" title="Entfernen"><ha-icon icon="mdi:delete-outline"></ha-icon></button></div>`;
+    const a = d.ausgelassen;
+    const quellen = `<section><h3><ha-icon icon="mdi:web"></ha-icon> Quellen</h3><p class="leise">Gesucht wird über die Nachrichtensuche von Bing. Seiten mit passenden freien Artikeln liest die Integration danach zusätzlich direkt mit.</p>
+      ${hand.map(quelle).join("")}<div class="reihe" data-form>${feld("link", "", "Webseite, z. B. ka-news.de", `type="url" aria-label="Webseite hinzufügen"`)}<button type="button" class="knopf klein" data-haupt data-aktion="quelle-neu">Hinzufügen</button></div>
+      ${gefunden.length ? `<details ${offen("gefunden")}><summary>${zahl(gefunden.length)} selbst gefundene ${gefunden.length === 1 ? "Quelle" : "Quellen"}</summary>${gefunden.map(quelle).join("")}</details>` : ""}
+      ${d.aus.length ? `<h4>Ausgeblendete Seiten</h4>${d.aus.map((s) => `<div class="eintrag"><span><b>${esc(s)}</b></span><button type="button" class="knopf flach klein" data-aktion="seite-an" data-seite="${esc(s)}">Wieder zeigen</button></div>`).join("")}` : ""}
+      <details ${offen("ausgelassen")}><summary>Was nicht gezeigt wird</summary><ul><li>${zahl(a.bezahl)} Bezahlartikel${a.bezahl_bei.length ? `: ${a.bezahl_bei.map(([s, n]) => `${esc(s)} (${zahl(n)})`).join(", ")}` : ""}</li><li>${zahl(a.kurz)} ohne ganzen lesbaren Text (z. B. nur ein Video)</li><li>${zahl(a.gesperrt)} nicht abrufbar oder von der Seite nicht erlaubt</li><li>${zahl(a.fremd)} passten weder zum Umkreis noch zu einem Suchwort</li><li>${zahl(a.gefiltert)} durch deine Wörter ausgeschlossen</li></ul></details></section>`;
+    const mehr = `<section><h3><ha-icon icon="mdi:tune"></ha-icon> Suche</h3><div class="kasten" data-form><label>Neu suchen alle … Minuten (mindestens 30)${feld("minuten", e.minuten, "60", `type="number" min="30" max="1440"`)}</label><label>Artikel behalten … Tage (1 bis 30)${feld("tage", e.tage, "7", `type="number" min="1" max="30"`)}</label>
+      <button type="button" class="knopf klein" data-haupt data-aktion="suche-speichern">Speichern</button></div>
+      <label class="haken"><input type="checkbox" data-sofort="kurze"${e.kurze ? " checked" : ""}> Auch Artikel zeigen, von denen hier nur ein Auszug lesbar ist</label></section>`;
+    return themen + umkreis + kat + quellen + mehr;
+  }
+
+  // ------------------------------------------------------------ Erklärungen (zugeklappt)
+
+  _erklaerungen() {
+    const teil = (id, icon, titel, punkte) => `<details class="erkl" data-offen="e-${id}"${this._offen.has(`e-${id}`) ? " open" : ""}><summary><ha-icon icon="${icon}"></ha-icon>${titel}</summary><ul>${punkte.map((p) => `<li>${p}</li>`).join("")}</ul></details>`;
+    return (this._tab === "liste" ? teil("lesen", "mdi:help-circle-outline", "So funktioniert’s: Lesen", [
+      "<b>Artikel antippen</b> klappt den ganzen Text auf und markiert ihn als gelesen. Neue sind farbig und tragen „NEU“. Der Lesestand gilt für alle, die das Dashboard nutzen.",
+      "<b>Oben</b> wählst du den Bereich: alles, der Umkreis oder eines deiner Suchwörter. Die Zahl daneben zählt die neuen Artikel, ebenso bei den Kategorien und an jeder Gruppe.",
+      "<b>Sortieren und gruppieren:</b> nach Datum des Artikels oder neue zuerst, gruppiert nach Tag oder Kategorie. Dieses Gerät merkt sich deine Wahl.",
+      "<b>Quelle und Datum</b> stehen unter jedem Artikel. Ein Tipp auf die Quelle öffnet das Original.",
+      "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Das liegt manchmal daneben.",
+      "<b>„Alle gelesen“</b> oben gilt für alles, was du gerade ausgewählt hast, an einer Gruppe nur für diese Gruppe. Es lässt sich 10 Minuten lang rückgängig machen.",
+      "<b>Merken</b> bewahrt einen Artikel dauerhaft auf, andere verschwinden nach der eingestellten Zahl von Tagen.",
+      "<b>Dieselbe Meldung</b> auf mehreren Seiten steht nur einmal in der Liste, die anderen Seiten stehen unten im Artikel.",
+    ]) : "") + teil("suche", "mdi:magnify", "So funktioniert’s: Wörter und Umkreis", [
+      "<b>Finden</b> bei „News allgemein“ sucht überall nach dem Wort und bekommt oben einen eigenen Knopf. Das Wort muss im Titel oder Vorspann stehen oder mindestens zweimal im Text. „E-Autos“ findet auch „E-Auto“, aber nicht „Elektroauto“: solche Wörter mit Komma dazuschreiben.",
+      "<b>Ausschließen</b> lässt Artikel weg, in denen eines der Wörter irgendwo vorkommt, auch mitten im Wort: „Unfall“ trifft „Verkehrsunfall“. Wörter unter fünf Buchstaben zählen nur als ganzes Wort.",
+      "<b>Lokalnews und News allgemein</b> werden getrennt gefiltert. Ist ein Wort nur bei „News allgemein“ ausgeschlossen, bleiben örtliche Artikel damit sichtbar.",
+      "<b>Finden bei „Lokalnews“</b> schränkt ein: Aus dem Umkreis kommen dann nur noch Artikel mit einem dieser Wörter. Ohne solchen Eintrag kommen alle.",
+      "<b>Der Umkreis</b> ist davon unabhängig: Er zeigt alles, worin es um einen Ort in diesem Abstand vom Mittelpunkt geht. Der Abstand gilt bis zur Ortsmitte.",
+      "<b>Mehrdeutige Orte</b> wie Bühl oder Steinbach zählen nur, wenn im Artikel noch ein anderer Ort der Gegend vorkommt.",
+      "<b>Bezahlartikel</b> werden erkannt und weggelassen. Rutscht einer durch, kannst du die Seite im Artikel ausblenden.",
+      "<b>Nicht alles im Internet</b> ist auffindbar: Gezeigt wird, was die Nachrichtensuche kennt und was deine Quellen melden. Fehlt eine Seite, trag sie unter „Quellen“ ein.",
+    ]) + teil("technik", "mdi:shield-check-outline", "Datenschutz und Automationen", [
+      "Home Assistant fragt direkt bei Bing und den Nachrichtenseiten an. Die Orte kommen von OpenStreetMap, dorthin geht der Mittelpunkt auf etwa 100 m gerundet. Bilder lädt dein Gerät von den Nachrichtenseiten.",
+      "<code>sensor.pebs_news_ungelesen</code> zählt die neuen Artikel, mit Zahlen je Suchwort und den neuesten Titeln. <code>button.pebs_news_aktualisieren</code> sucht sofort.",
+      "Mit <code>bereich: umkreis</code> oder dem Namen eines Suchworts in der Kartenkonfiguration startet die Karte gleich dort.",
+    ]) + `<p class="version">${HERKUNFT} ${VERSION}</p>`;
+  }
+
+  // ------------------------------------------------------------ Bedienen
+
+  _wert(feld) { return this.shadowRoot.querySelector(`[data-feld="${feld}"]`)?.value.trim() ?? ""; }
+
+  /* Nach dem Speichern gelten die gespeicherten Werte wieder als Ausgangsstand */
+  _fertig(...felder) {
+    for (const n of felder) { const f = this.shadowRoot.querySelector(`[data-feld="${n}"]`); if (f) f.dataset.start = f.value; }
+    this.shadowRoot.activeElement?.blur?.();
+  }
+
+  async _aufklappen(id) {
+    const zu = this._auf === id;
+    this._auf = zu ? "" : id;
+    const a = this._d.artikel.find((x) => x.id === id);
+    const war = a && !a.gelesen;
+    if (!zu && war) { a.gelesen = true; this._bleibt.add(id); }
+    this._render();
+    if (zu) { PebsPosition.zeigen(this.shadowRoot.querySelector(`.artikel[data-id="${id}"]`), { glatt: false }); return; }
+    if (!this._texte.has(id) || this._texte.get(id).fehler) {
+      try { this._texte.set(id, await this._hass.callWS({ type: `${DOMAIN}/artikel`, artikel: id })); } catch (e) { this._texte.set(id, { fehler: e?.message || String(e) }); }
+      this._render();
+    }
+    if (war) this._dienst("artikel_aendern", { artikel: id, gelesen: true }).catch((e) => { this._fehler = e?.message || String(e); });
+  }
+
+  async _sofort(el) {
+    const s = el.dataset.sofort;
+    const [dienst, daten] = s === "an" ? ["umkreis", { an: el.checked }] : s === "kurze" ? ["einstellungen", { kurze: el.checked }]
+      : s === "quelle" ? ["quelle_aendern", { quelle: el.dataset.quelle, an: el.checked }]
+        : ["einstellungen", { ohne_kategorien: Object.keys(this._d.kategorien).filter((k) => (k === el.dataset.kat ? !el.checked : this._d.einstellungen.ohne_kategorien.includes(k))) }];
+    const zeile = el.closest("label");
+    el.blur();
+    zeile.classList.add("speichert");
+    let marke = "✓ Gespeichert", ok = true;
+    try { await this._dienst(dienst, daten); } catch (e) { marke = `✗ ${e?.message || e}`; ok = false; }
+    // Die Zeile kann inzwischen neu gezeichnet sein
+    const jetzt = [...this.shadowRoot.querySelectorAll(`[data-sofort="${s}"]`)].find((x) => x.dataset.kat === el.dataset.kat && x.dataset.quelle === el.dataset.quelle);
+    if (!jetzt) return;
+    if (!ok) jetzt.checked = !el.checked;
+    const l = jetzt.closest("label");
+    l.classList.remove("speichert");
+    l.querySelector(".gesagt")?.remove();
+    l.insertAdjacentHTML("beforeend", `<em class="gesagt${ok ? "" : " rot"}">${esc(marke)}</em>`);
+    setTimeout(() => l.querySelector(".gesagt")?.remove(), ok ? 2500 : 8000);
+  }
+
+  _klick(e) {
+    const k = e.target?.closest?.("[data-aktion]");
+    if (!k) return;
+    const d = k.dataset, w = this.shadowRoot;
+    const speichern = (arbeit, texte) => this._sp.speichern(k, arbeit, texte);
+    switch (d.aktion) {
+      case "aktualisieren": PebsAktualisieren.anbinden(w).aktualisieren(k, () => this._dienst("aktualisieren")); break;
+      case "tab": this._treffer = null; this._thema = ""; this._aus = {}; this._wechseln({ _tab: this._tab === "liste" ? "einstellungen" : "liste" }); PebsPosition.zeigen(w.getElementById("kopf"), { glatt: false }); break;
+      case "neues-thema": this._thema = ""; this._wechseln({ _tab: "einstellungen" }); { const f = w.querySelector('[data-feld="worte-neu"]'); PebsPosition.zeigen(f, { glatt: false }); f?.focus({ preventScroll: true }); } break;
+      case "bereich": this._wechseln({ _bereich: d.bereich, _kat: "" }); break;
+      case "kat": this._wechseln({ _kat: this._kat === d.kat ? "" : d.kat }); break;
+      case "filter":
+        try { localStorage.setItem(`${DOMAIN}_filter`, d.filter); } catch (_e) { /* ohne Speicher */ }
+        this._wechseln({ _filter: d.filter });
+        break;
+      case "mehr": this._anzahl += 30; this._render(); break;
+      case "auf": this._aufklappen(d.artikel); break;
+      case "aendern":
+        speichern(async () => {
+          await this._dienst("artikel_aendern", { artikel: d.artikel, [d.was]: d.wert === "1" });
+          if (d.was === "gelesen") { this._bleibt.delete(d.artikel); this._auf = ""; this._render(); }
+        }, { ok: d.was === "gemerkt" && d.wert === "1" ? "✓ Gemerkt" : "✓ Geändert" });
+        break;
+      case "alle": this._frage = true; this._render(); break;
+      case "alle-nein": this._frage = false; this._render(); break;
+      case "alle-ja": {
+        const ids = this._liste().filter((a) => !a.gelesen).map((a) => a.id);
+        speichern(async () => { await this._dienst("alle_gelesen", { artikel: ids }); this._frage = false; this._bleibt.clear(); this._render(); });
+        break;
+      }
+      case "gruppe-gelesen": {
+        const [art, ...rest] = d.gruppe.split(":"), name = rest.join(":");
+        const ids = this._liste().filter((a) => !a.gelesen && (art === "k" ? a.kategorie === name : this._gruppenName(a) === name)).map((a) => a.id);
+        speichern(async () => { await this._dienst("alle_gelesen", { artikel: ids }); });
+        break;
+      }
+      case "gruppe-ganz": this._ganzeGruppe.add(d.gruppe); this._render(); break;
+      case "rueck": speichern(() => this._dienst("alle_gelesen", { rueckgaengig: true }), { ok: "✓ Zurückgeholt" }); break;
+      case "seite-aus": speichern(async () => { await this._dienst("quelle_aendern", { seite: d.seite, ausblenden: true }); }, { ok: "✓ Ausgeblendet" }); break;
+      case "seite-an": speichern(() => this._dienst("quelle_aendern", { seite: d.seite, ausblenden: false })); break;
+      case "art": this._aus[d.thema] = d.aus === "1"; this._render(); break;
+      case "thema-auf": this._thema = d.thema; this._frage = false; this._render(); break;
+      case "thema-zu": delete this._aus[this._thema]; this._thema = ""; this._frage = false; this._render(); break;
+      case "thema-speichern": {
+        const id = d.thema || "neu", felder = [`worte-${id}`, `name-${id}`, `lokal-${id}`, `allgemein-${id}`];
+        const an = (n) => !!w.querySelector(`[data-feld="${n}"]`)?.checked;
+        const daten = { worte: this._wert(felder[0]), name: this._wert(felder[1]), lokal: an(felder[2]), allgemein: an(felder[3]),
+          ausschliessen: this._aus[id] ?? !!this._d.themen.find((t) => t.id === id)?.ausschliessen };
+        speichern(async () => {
+          const dienst = d.thema ? "thema_aendern" : "thema_anlegen";
+          const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: dienst, service_data: d.thema ? { thema: d.thema, ...daten } : daten, return_response: true });
+          for (const n of felder) {
+            const f = w.querySelector(`[data-feld="${n}"]`);
+            if (!f) continue;
+            if (f.type === "checkbox") { if (d.thema) f.dataset.start = String(f.checked); else f.checked = f.dataset.start === "true"; }
+            else if (!d.thema) f.value = "";
+          }
+          if (d.thema) this._fertig(felder[0], felder[1]); else this._fertig();
+          delete this._aus[id];
+          if (d.thema) setTimeout(() => { this._thema = ""; this._render(); }, 1200);
+          await this._laden();
+          return r?.response || {};
+        }, { ok: d.thema ? "✓ Gespeichert" : "✓ Hinzugefügt" });
+        break;
+      }
+      case "thema-weg":
+        if (this._frage !== d.thema) { this._frage = d.thema; this._render(); break; }
+        speichern(async () => { await this._dienst("thema_entfernen", { thema: d.thema }); this._thema = ""; this._frage = false; this._render(); }, { ok: "✓ Gelöscht" });
+        break;
+      case "ort-suchen": {
+        const text = this._wert("ort");
+        if (!text) break;
+        speichern(async () => { this._treffer = await this._hass.callWS({ type: `${DOMAIN}/ortssuche`, text }); this._fertig(); this._render(); }, { laeuft: "Sucht …", ok: "✓ Gefunden", fehler: "✗ Nicht gefunden" });
+        break;
+      }
+      case "ort-nehmen": {
+        const o = this._treffer?.[Number(d.nr)];
+        if (o) speichern(async () => { await this._dienst("umkreis", { lat: o.lat, lon: o.lon, name: o.name }); const f = w.querySelector('[data-feld="ort"]'); if (f) f.value = ""; this._treffer = null; this._render(); });
+        break;
+      }
+      case "zuhause": speichern(() => this._dienst("umkreis", { zuhause: true })); break;
+      case "radius": speichern(async () => { const radius = this._wert("radius"); this._fertig("radius"); return this._dienst("umkreis", { radius }); }); break;
+      case "quelle-neu": {
+        const link = this._wert("link");
+        if (link) speichern(async () => { await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "quelle_hinzufuegen", service_data: { link }, return_response: true }); const f = w.querySelector('[data-feld="link"]'); if (f) f.value = ""; this._fertig(); await this._laden(); }, { laeuft: "Wird geprüft …", ok: "✓ Hinzugefügt", fehler: "✗ Nicht hinzugefügt" });
+        break;
+      }
+      case "quelle-weg": speichern(() => this._dienst("quelle_aendern", { quelle: d.quelle, entfernen: true }), { ok: "✓ Entfernt" }); break;
+      case "suche-speichern": speichern(async () => { const daten = { minuten: this._wert("minuten"), tage: this._wert("tage") }; this._fertig("minuten", "tage"); return this._dienst("einstellungen", daten); }); break;
+      default:
+    }
+  }
+
+  _css() {
+    return `
+      :host { display: block; --akzent: var(--primary-color, #03a9f4); --rand: var(--divider-color, #ddd); --ink2: var(--secondary-text-color, #666); --wash: var(--secondary-background-color, #f2f2f2); --rot: var(--error-color, #db4437);
+        ${Object.entries(KATEGORIE).map(([k, [, f]]) => `--k-${k}: color-mix(in srgb, ${f} 70%, var(--primary-text-color, #222));`).join(" ")} }
+      ha-card { padding: 14px; } [hidden] { display: none; } button { font: inherit; } a { color: var(--akzent); }
+      .kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; } .titel { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 500; }
+      .knoepfe { display: flex; gap: 8px; flex-wrap: wrap; } .leise { color: var(--ink2); font-size: 13px; margin: 6px 0; } .stand { margin: 2px 0 8px; } .rot { color: var(--rot) !important; }
+      .knopf { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--akzent); border-radius: 10px; background: var(--akzent); color: var(--text-primary-color, #fff); padding: 10px 14px; cursor: pointer; text-decoration: none; font-size: 14px; }
+      .knopf.flach { background: transparent; color: var(--primary-text-color); border-color: var(--rand); } .knopf.klein { padding: 7px 11px; min-height: 40px; box-sizing: border-box; } .knopf ha-icon { --mdc-icon-size: 18px; }
+      :is(button, a, input, summary):focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; }
+      .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; } .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--rand); border-radius: 999px; background: transparent; color: var(--primary-text-color); padding: 5px 11px; min-height: 34px; font-size: 13px; cursor: pointer; } .chip ha-icon { --mdc-icon-size: 16px; }
+      .chip.gross { font-size: 14px; min-height: 40px; padding: 7px 13px; } .chip.an { background: var(--akzent); border-color: var(--akzent); color: var(--text-primary-color, #fff); } .chip i { font-style: normal; font-weight: 700; font-size: 12px; border-radius: 999px; padding: 1px 7px; background: var(--akzent); color: var(--text-primary-color, #fff); } .chip.an i { background: rgba(0,0,0,.28); color: #fff; } .chip.plus { border-style: dashed; }
+      input:not([type=checkbox]) { font: inherit; font-size: 16px; padding: 9px 10px; border: 1px solid var(--rand); border-radius: 10px; background-color: var(--card-background-color, #fff); color: var(--primary-text-color); box-sizing: border-box; min-width: 0; width: 100%; } input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--akzent); }
+      .leiste { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; } .umschalter { display: inline-flex; border: 1px solid var(--rand); border-radius: 10px; overflow: hidden; } .umschalter button { border: 0; background: transparent; color: var(--primary-text-color); padding: 8px 13px; min-height: 40px; cursor: pointer; font-size: 14px; } .umschalter .an { background: var(--akzent); color: var(--text-primary-color, #fff); } .frage { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+      .gruppe { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 18px 0 4px; border-bottom: 1px solid var(--rand); padding-bottom: 5px; min-height: 40px; } .gruppe h2 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 16px; color: var(--primary-text-color); }
+      .gesamt { display: inline-block; background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 700; line-height: 1.4; }
+      .quelle { margin: 0; padding: 0 12px 10px 4px; font-size: 12.5px; color: var(--ink2); } .neu .quelle, .auf .quelle { padding-left: 12px; } .quelle a { font-weight: 600; text-decoration: none; padding: 6px 0; } .quelle a:hover { text-decoration: underline; } .quelle ha-icon { --mdc-icon-size: 13px; margin-left: 2px; }
+      select { font: inherit; font-size: 14px; padding: 8px 9px; min-height: 40px; border: 1px solid var(--rand); border-radius: 10px; background: var(--card-background-color, #fff); color: var(--primary-text-color); min-width: 0; flex: 0 1 auto; }
+      .artikel { border-bottom: 1px solid var(--rand); } .artikel.neu { background: color-mix(in srgb, var(--akzent) 11%, transparent); box-shadow: inset 4px 0 0 var(--akzent); } .artikel.neu .zeile { padding-left: 12px; }
+      .artikel.auf { background: var(--wash); border-radius: 12px; margin: 6px 0; } .artikel.auf .zeile { padding-left: 12px; }
+      .zeile { display: flex; align-items: flex-start; gap: 11px; width: 100%; border: 0; background: none; color: inherit; text-align: left; padding: 11px 4px 5px; cursor: pointer; } .pfeil { flex: none; align-self: center; color: var(--ink2); }
+      .bild { flex: 0 0 104px; aspect-ratio: 4/3; border-radius: 9px; overflow: hidden; background: var(--wash); } .bild img { width: 100%; height: 100%; object-fit: cover; display: block; } .bild:has(img.weg), img.weg { display: none; }
+      .z-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; } .z-text b { font-weight: 500; font-size: 15.5px; line-height: 1.3; overflow-wrap: anywhere; } .neu .z-text b, .auf .z-text b { font-weight: 700; } .z-text small { color: var(--ink2); font-size: 12.5px; } .wo { display: flex; align-items: center; gap: 3px; } .wo ha-icon { --mdc-icon-size: 14px; }
+      .oben { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; } .neu-marke { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 6px; padding: 1px 7px; font-size: 11px; font-weight: 700; letter-spacing: .04em; } .marke { display: inline-flex; align-items: center; gap: 4px; color: var(--k); font-size: 12px; font-weight: 600; } .marke ha-icon { --mdc-icon-size: 15px; } .stern { --mdc-icon-size: 16px; color: var(--akzent); }
+      .ganz { padding: 0 12px 14px; } .titelbild { width: 100%; max-height: 380px; object-fit: cover; border-radius: 10px; } .text { font-size: 16.5px; line-height: 1.6; max-width: 70ch; overflow-wrap: anywhere; } .text p { margin: 0 0 13px; } .text h3 { font-size: 18px; margin: 20px 0 6px; line-height: 1.3; } .text blockquote { margin: 0 0 13px; padding-left: 12px; border-left: 3px solid var(--akzent); font-style: italic; } .text ul { margin: 0 0 13px; padding-left: 22px; }
+      .regel { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin: 8px 0; } .umschalter .an.aus { background: var(--rot); color: #fff; } .art { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; color: var(--akzent); } .art.aus { color: var(--rot); } .art ha-icon { --mdc-icon-size: 14px; }
+      .hinweis { display: flex; gap: 10px; padding: 11px 12px; border-radius: 10px; background: var(--wash); margin: 10px 0; font-size: 14px; } .hinweis ha-icon { flex: none; color: var(--akzent); } .hinweis.fehler ha-icon { color: var(--rot); }
+      .fortschritt { height: 5px; border-radius: 3px; background: var(--wash); overflow: hidden; margin: 0 0 8px; } .fortschritt span { display: block; height: 100%; background: var(--akzent); transition: width .4s; } .mitte { display: flex; justify-content: center; margin: 14px 0; }
+      section { border-top: 1px solid var(--rand); padding: 8px 0 14px; margin-top: 10px; } h3 { display: flex; align-items: center; gap: 7px; font-size: 17px; margin: 8px 0 4px; } h4 { font-size: 14px; margin: 14px 0 4px; } .kasten { background: var(--wash); border-radius: 12px; padding: 8px 12px 12px; margin: 8px 0; } .kasten p { margin: 6px 0; }
+      section label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13px; } section label.haken { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; min-height: 36px; margin: 2px 0; cursor: pointer; } .haken-liste { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); column-gap: 12px; }
+      .eintrag { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rand); } .eintrag span { min-width: 0; } .eintrag small { display: block; color: var(--ink2); overflow-wrap: anywhere; } .eintrag .knopf { flex: none; }
+      .reihe { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; align-items: center; } .reihe > input { flex: 1 1 180px; } .reihe label { flex: 1 1 180px; margin: 0; } .reihe.unten { align-items: flex-end; } summary { cursor: pointer; padding: 8px 0; font-size: 14px; }
+      .speichert { animation: blinken .9s ease-in-out infinite; } @keyframes blinken { 50% { opacity: .35; } } .gesagt { font-style: normal; font-size: 12px; font-weight: 600; color: var(--success-color, #43a047); }
+      .erkl { border-top: 1px solid var(--rand); font-size: 13.5px; } .erkl summary { display: flex; align-items: center; gap: 6px; color: var(--ink2); list-style: none; min-height: 28px; } .erkl summary::-webkit-details-marker { display: none; } .erkl ha-icon { --mdc-icon-size: 17px; } .erkl ul { padding-left: 18px; margin: 4px 0 10px; } .erkl li { margin: 5px 0; } #erkl { margin-top: 16px; } .version { font-size: 11px; color: var(--ink2); }
+      @media (max-width: 560px) { .bild { flex-basis: 84px; } ha-card { padding: 12px 10px; } }
+      @media (prefers-reduced-motion: reduce) { .speichert { animation: none; opacity: .6; } .fortschritt span { transition: none; } }
+    `;
+  }
+}
+
+if (!customElements.get("pebs-news-karte")) {
+  customElements.define("pebs-news-karte", PebsNewsKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-news-karte", name: "peBs News", description: "Nachrichten zu eigenen Suchwörtern und aus dem Umkreis, zum Lesen im Dashboard und ohne Bezahlartikel" });
+}

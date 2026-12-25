@@ -1,0 +1,129 @@
+import asyncio
+import json
+
+from conftest import ConfigEntry, ServiceValidationError
+import pytest
+
+from custom_components.pebs_news import netz as netz_modul
+from custom_components.pebs_news.kern import NewsKern
+
+SATZ = "In diesem Absatz steht genug über den Ablauf des Tages, damit er als Text erkannt wird. "
+
+
+def html(titel, text, kopf=""):
+    return f"<html><head><meta property='og:title' content='{titel}'>{kopf}</head><body><article>" + "".join(f"<p>{text} {i} {SATZ}</p>" for i in range(5)) + "</article></body></html>"
+
+
+@pytest.fixture(autouse=True)
+def ohne_pausen(monkeypatch):
+    echt = asyncio.sleep
+    monkeypatch.setattr(netz_modul.asyncio, "sleep", lambda s: echt(0))
+
+
+def bauen(hass):
+    n = hass.netz
+    n.orte = json.dumps({"elements": [
+        {"type": "node", "lat": 48.762, "lon": 8.168, "tags": {"name": "Sinzheim", "place": "village"}},
+        {"type": "node", "lat": 48.762, "lon": 8.24, "tags": {"name": "Baden-Baden", "place": "town", "population": "55000"}},
+        {"type": "relation", "tags": {"name": "Sinzheim", "admin_level": "8"}},
+        {"type": "relation", "tags": {"name": "Landkreis Rastatt", "admin_level": "6"}},
+        {"type": "relation", "tags": {"name": "Baden-Württemberg", "admin_level": "4"}}]})
+    n.suche = {"Sinzheim": [("Kopie", "https://sieben.example/kopie", "x"), ("Fest", "https://eins.example/fest", "x"), ("Abo", "https://zwei.example/abo", "x"), ("Fremd", "https://drei.example/fremd", "x"),
+                            ("Umleitung", "https://vier.example/um", "x"), ("Weg", "https://fuenf.example/weg", "x"), ("Verboten", "https://sechs.example/v", "x")],
+               "BVB": [("BVB siegt", "https://eins.example/bvb", "x")]}
+    n.seiten = {
+        "https://eins.example/fest": html("Fest in Sinzheim", "Alle feiern in Sinzheim.", "<link rel='alternate' type='application/rss+xml' href='/rss'>"),
+        "https://eins.example/bvb": html("BVB siegt", "Der BVB trifft im Stadion, der Trainer jubelt."),
+        "https://zwei.example/abo": html("Abo in Sinzheim", "Text", "<meta property='article:content_tier' content='locked'>"),
+        "https://drei.example/fremd": html("Anderswo", "Nichts von hier."),
+        "https://vier.example/um": "-> http://192.168.1.1/geheim",
+        "https://sechs.example/robots.txt": "User-agent: *\nDisallow: /",
+        "https://sechs.example/v": html("Sinzheim", "verboten"),
+        "https://sieben.example/kopie": html("Großes Fest", "Alle feiern in Sinzheim."),
+    }
+    return NewsKern(hass, ConfigEntry())
+
+
+async def ruhe(kern):
+    while offen := [a for a in kern.entry.aufgaben if not a.done()]:
+        await asyncio.gather(*offen)
+
+
+def test_ganzer_ablauf(hass):
+    async def los():
+        kern = bauen(hass)
+        await kern.async_laden()
+        assert await kern.async_suchen() == {"neu": 1}
+        a = kern.ansicht
+        assert len(a["artikel"]) == 1
+        eins = a["artikel"][0]
+        assert eins["orte"] == ["Sinzheim"] and eins["quelle"] == "Testblatt" and "text" not in eins and len(eins["auch"]) == 1
+        assert len(kern.artikel(eins["id"])["text"]) == 5
+        g = a["ausgelassen"]
+        assert (g["bezahl"], g["fremd"], g["gesperrt"], g["bezahl_bei"]) == (1, 1, 3, [("zwei.example", 1)])
+        assert not any("192.168" in u for u, _ in hass.netz.abrufe)
+        assert a["quellen"][0]["url"] == "https://eins.example/rss" and a["lokal"]["name"] == "Sinzheim"
+        # zweiter Lauf holt keine Seite noch einmal
+        vorher = sum(u.endswith("/fest") for u, _ in hass.netz.abrufe)
+        assert await kern.async_suchen() == {"neu": 0}
+        assert sum(u.endswith("/fest") for u, _ in hass.netz.abrufe) == vorher
+
+        # Thema dazu, dann beide Bereiche filtern
+        t = (await kern.async_dienst("thema_anlegen", {"worte": "BVB"}))["thema"]
+        await ruhe(kern)
+        assert {x["titel"]: (x["orte"], x["themen"]) for x in kern.ansicht["artikel"]} == {"Fest in Sinzheim": (["Sinzheim"], []), "BVB siegt": ([], [t])}
+        assert next(x for x in kern.ansicht["artikel"] if x["themen"])["kategorie"] == "sport"
+        f = (await kern.async_dienst("thema_anlegen", {"worte": "feiern, trifft", "ausschliessen": True, "lokal": True, "allgemein": False}))["thema"]
+        await ruhe(kern)
+        assert [x["titel"] for x in kern.ansicht["artikel"]] == ["BVB siegt"] and kern.ansicht["ausgelassen"]["gefiltert"] == 2
+        await kern.async_dienst("thema_aendern", {"thema": f, "lokal": False, "allgemein": True})
+        await ruhe(kern)
+        assert [x["titel"] for x in kern.ansicht["artikel"]] == ["Fest in Sinzheim"]
+        await kern.async_dienst("thema_entfernen", {"thema": f})
+        await ruhe(kern)
+        assert len(kern.ansicht["artikel"]) == 2
+
+        # Lesestand
+        assert await kern.async_dienst("alle_gelesen", {}) == {"anzahl": 2}
+        assert all(x["gelesen"] for x in kern.ansicht["artikel"]) and kern.ansicht["rueckgaengig"] == 2
+        await kern.async_dienst("alle_gelesen", {"rueckgaengig": True})
+        assert not any(x["gelesen"] for x in kern.ansicht["artikel"])
+        await kern.async_dienst("einstellungen", {"ohne_kategorien": "sport"})
+        assert [x["titel"] for x in kern.ansicht["artikel"]] == ["Fest in Sinzheim"]
+        await kern.async_dienst("quelle_aendern", {"seite": "eins.example"})
+        assert kern.ansicht["artikel"] == []
+
+        # Umkreis aus: gemerkte bleiben
+        await kern.async_dienst("quelle_aendern", {"seite": "eins.example", "ausblenden": False})
+        await kern.async_dienst("umkreis", {"an": False})
+        await ruhe(kern)
+        assert kern.ansicht["artikel"] == [] and kern.ansicht["lokal"]["orte"] == []
+        await kern.async_stop()
+        zweiter = NewsKern(hass, ConfigEntry())
+        await zweiter.async_laden()
+        assert zweiter.ansicht["themen"][0]["worte"] == ["BVB"]
+        json.dumps(zweiter.ansicht)
+
+    asyncio.run(los())
+
+
+def test_fehleingaben(hass):
+    async def los():
+        kern = bauen(hass)
+        for dienst, daten in (("thema_anlegen", {"worte": " , "}), ("thema_anlegen", {"worte": "abc", "allgemein": False}), ("umkreis", {"radius": "viel"}),
+                              ("umkreis", {"radius": 100}), ("einstellungen", {"minuten": 1}), ("quelle_hinzufuegen", {"link": "http://192.168.1.1"}),
+                              ("artikel_aendern", {"artikel": "x"}), ("thema_entfernen", {"thema": "x"})):
+            with pytest.raises(ServiceValidationError):
+                await kern.async_dienst(dienst, daten)
+
+    asyncio.run(los())
+
+
+def test_suche_faellt_aus(hass):
+    async def los():
+        kern = bauen(hass)
+        hass.netz.orte = "kaputt"
+        await kern.async_suchen()
+        assert "Orte im Umkreis" in kern.ansicht["lokal"]["fehler"]
+
+    asyncio.run(los())
