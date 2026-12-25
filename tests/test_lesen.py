@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from custom_components.pebs_news import lesen
@@ -51,6 +53,12 @@ def test_kurz_und_text_aus_seitendaten():
     assert s["stand"] == "ok" and len(s["text"]) == 5 and s["datum"].hour == 9
 
 
+def test_uebersichtsseite_ist_kein_artikel():
+    assert seite(artikel(), "<meta property='og:type' content='website'>")["stand"] == "kurz"
+    assert seite(artikel(), "<meta property='og:title' content='Blatt'><meta property='og:site_name' content='Blatt'>")["stand"] == "kurz"
+    assert seite(artikel(), "<meta property='og:type' content='article'>")["stand"] == "ok"
+
+
 def test_kaputtes_html_und_tiefe_schachtelung():
     assert lesen.seite("<div>" * 5000 + "<p>" + SATZ * 5, "https://a.example/")["stand"] in ("ok", "kurz")
     assert lesen.seite("", "https://a.example/")["stand"] == "kurz"
@@ -64,3 +72,9 @@ def test_feed():
         with pytest.raises(ValueError):
             lesen.feed(falsch)
     assert lesen.ziel("http://www.bing.com/news/apiclick.aspx?url=https%3a%2f%2fa.example%2fx%3fb%3d1&c=2") == "https://a.example/x?b=1"
+
+
+def test_grosse_verschachtelte_seite_geht_schnell():
+    anfang = time.perf_counter()
+    lesen.seite("<body>" + "<div>" * 300 + f"<div><a>x</a><p>{SATZ}</p></div>" * 8000, "https://a.example/x")
+    assert time.perf_counter() - anfang < 10

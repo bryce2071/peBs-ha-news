@@ -74,6 +74,7 @@ class NewsKern:
         self._sperre = asyncio.Lock()
         self._laeuft: dict[str, Any] | None = None
         self._nochmal = False
+        self._versuch: datetime | None = None  # letzter Start nach Zeitplan, auch ein misslungener
         self._rueck: dict[str, Any] | None = None
         self._abdruecke: dict[str, Any] = {}
         self._ab: list[Any] = []
@@ -86,6 +87,12 @@ class NewsKern:
             neu = _vorgabe()
             for k, v in daten.items():
                 neu[k] = {**neu[k], **v} if k in ("lokal", "einstellungen") and isinstance(v, dict) else v
+            einmal: dict[str, dict[str, Any]] = {}
+            for q in neu["quellen"]:
+                if q["von"] == "hand" or q["url"].rsplit("/", 1)[-1].count("-") < 4:
+                    einmal.setdefault(q["url"], q)
+            neu["quellen"] = list(einmal.values())
+            neu["artikel"] = {k: a for k, a in neu["artikel"].items() if a["gemerkt"] or a["titel"].casefold() != a["quelle"].casefold()}
             self.daten = neu
         self._umkreis_bauen()
 
@@ -100,8 +107,11 @@ class NewsKern:
 
     async def _regelmaessig(self, *_: Any) -> None:
         am = lesen.zeitpunkt(self.daten["am"])
+        if self._versuch and dt_util.utcnow() - self._versuch < timedelta(minutes=MINUTEN_MIN):
+            return
         if self._sperre.locked() or (am and dt_util.utcnow() - am < timedelta(minutes=self.daten["einstellungen"]["minuten"])):
             return
+        self._versuch = dt_util.utcnow()
         self._anstossen()
 
     @callback
@@ -194,9 +204,10 @@ class NewsKern:
                     self._laeuft = {"schritt": "suche", "fertig": 0, "von": 0}
                     async_dispatcher_send(self.hass, SIGNAL_NEU)
                     neu += await self._durchgang()
+                    # Nur nach einem ganzen Durchgang: Ein Neustart mittendrin soll nicht erst in einer Stunde weitersuchen
+                    self.daten["am"] = dt_util.utcnow().isoformat(timespec="seconds")
                 finally:
                     self._laeuft = None
-                    self.daten["am"] = dt_util.utcnow().isoformat(timespec="seconds")
                     self._aufraeumen()
                     self._speichern()
                 if not self._nochmal:
@@ -348,8 +359,10 @@ class NewsKern:
         gelernt = [q for q in self.daten["quellen"] if q["von"] != "hand"]
         if not feeds or len(gelernt) >= QUELLEN_MAX or any(logik.rechner(q["url"]) == rechner for q in self.daten["quellen"]):
             return
-        feed = next((x for x in feeds if logik.oeffentlich(x) and "comment" not in x.lower()), "")
-        if feed:
+        # Der kürzeste ist meist der allgemeine; Feeds zu einem einzelnen Artikel haben dessen Titel in der Adresse
+        feed = next((x for x in sorted(feeds, key=len) if logik.oeffentlich(x) and "comment" not in x.lower()
+                     and x.rsplit("/", 1)[-1].count("-") < 4), "")
+        if feed and all(q["url"] != feed for q in self.daten["quellen"]):
             self.daten["quellen"].append({"id": uuid.uuid4().hex[:8], "url": feed, "name": name, "von": "gefunden", "an": True, "fehler": ""})
 
     def _aufraeumen(self) -> None:

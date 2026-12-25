@@ -17,6 +17,8 @@ def test_orte():
     assert p("Bühler Klinik schließt", "", "Der Landkreis Rastatt bedauert das.") == ["Bühl"]
     assert p("KSC siegt in Karlsruhe", "", "Fans aus Karlsruhe. " + "x " * 100 + "Einer kam aus Rastatt.") == []
     assert p("Au weia", "", "Au Au") == []
+    assert p("Golf in Steinbach", "", "Steinbach, Karlsruhe, Hamburg") == []  # Liste aus dem ganzen Land
+    assert p("Fest in Steinbach", "", "Gäste aus Achern in Steinbach") == ["Steinbach"]
 
 
 def test_suchanfragen():

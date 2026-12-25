@@ -252,23 +252,28 @@ def _weg(k: Knoten, klassen: bool) -> bool:
         KLASSEN.search(f"{k.attr.get('class', '')} {k.attr.get('id', '')}"))
 
 
-def _menge(k: Knoten, klassen: bool, tiefe: int = 0) -> int:
-    """Wie viel Fließtext (Absätze) unter dem Knoten steht."""
-    n = 0
-    stapel = [k]
-    while stapel:
-        x = stapel.pop()
-        if x is not k and _weg(x, klassen):
-            continue
-        if x.tag == "p":
-            t = x.text()
-            n += len(t) if len(t) >= 40 else 0
-            continue
-        stapel.extend(y for y in x.kinder if isinstance(y, Knoten))
-    return n
+class _Mengen:
+    """Wie viel Fließtext (Absätze) unter jedem Knoten steht – für den ganzen Baum in einem Durchgang."""
+
+    def __init__(self, b: Knoten, klassen: bool) -> None:
+        self.knoten = list(b.alle())
+        self._weg: set[int] = {id(k) for k in self.knoten if _weg(k, klassen)}
+        self._n: dict[int, int] = {}
+        for k in reversed(self.knoten):  # Kinder stehen immer hinter ihren Eltern
+            if k.tag == "p":
+                n = len(k.text())
+                self._n[id(k)] = n if n >= 40 else 0
+            else:
+                self._n[id(k)] = sum(self._n[id(x)] for x in k.kinder if isinstance(x, Knoten) and id(x) not in self._weg)
+
+    def menge(self, k: Knoten) -> int:
+        return self._n[id(k)]
+
+    def weg(self, k: Knoten) -> bool:
+        return id(k) in self._weg
 
 
-def _bloecke(k: Knoten, klassen: bool) -> list[list[str]]:
+def _bloecke(k: Knoten, m: _Mengen) -> list[list[str]]:
     aus: list[list[str]] = []
     gesehen: set[str] = set()
 
@@ -284,7 +289,7 @@ def _bloecke(k: Knoten, klassen: bool) -> list[list[str]]:
 
     def gehen(x: Knoten, tiefe: int) -> None:
         for y in x.kinder:
-            if not isinstance(y, Knoten) or _weg(y, klassen) or tiefe > 300:
+            if not isinstance(y, Knoten) or m.weg(y) or tiefe > 420:
                 continue
             if y.tag == "p":
                 dazu("p", y)
@@ -294,7 +299,7 @@ def _bloecke(k: Knoten, klassen: bool) -> list[list[str]]:
                 dazu("li", y)
             elif y.tag == "blockquote":
                 dazu("z", y)
-            elif y.tag == "article" and _menge(y, klassen) < 300:
+            elif y.tag == "article" and m.menge(y) < 300:
                 continue
             elif y.tag not in ("h1",):
                 gehen(y, tiefe + 1)
@@ -306,30 +311,29 @@ def _bloecke(k: Knoten, klassen: bool) -> list[list[str]]:
 
 
 def _hauptteil(b: Knoten, klassen: bool) -> list[list[str]]:
-    body = next((k for k in b.alle() if k.tag == "body"), b)
-    gesamt = _menge(body, klassen)
+    m = _Mengen(b, klassen)
+    body = next((k for k in m.knoten if k.tag == "body"), b)
+    gesamt = m.menge(body)
     if not gesamt:
         return []
     beste = body
     for tag, anteil in (("article", 0.35), ("main", 0.5)):
-        kandidaten = [(m, i, k) for i, k in enumerate(b.alle()) if k.tag == tag and (m := _menge(k, klassen))]
-        if kandidaten and (top := max(kandidaten, key=lambda x: (x[0], -x[1])))[0] >= gesamt * anteil:
-            beste = top[2]
+        top = max((k for k in m.knoten if k.tag == tag), key=m.menge, default=None)
+        if top is not None and m.menge(top) >= gesamt * anteil:
+            beste = top
             break
-    m = _menge(beste, klassen)
-    while True:  # so weit hinein, wie fast der ganze Text zusammenbleibt
-        kind = next((k for k in beste.kinder if isinstance(k, Knoten) and not _weg(k, klassen) and k.tag != "p"
-                     and _menge(k, klassen) >= m * 0.9), None)
-        if kind is None:
-            return _bloecke(beste, klassen)
+    ganz = m.menge(beste)
+    while kind := next((k for k in beste.kinder if isinstance(k, Knoten) and not m.weg(k) and k.tag != "p"
+                        and m.menge(k) >= ganz * 0.9), None):  # so weit hinein, wie fast der ganze Text zusammenbleibt
         beste = kind
+    return _bloecke(beste, m)
 
 
 def _aus_text(t: str) -> list[list[str]]:
     """Text ohne Absätze (aus den Seitendaten) in lesbare Stücke teilen."""
     if "<p" in t or "<br" in t or "&lt;p" in t:
         b = baum(html.unescape(t) if "&lt;" in t else t)
-        if bl := _bloecke(b, False):
+        if bl := _bloecke(b, _Mengen(b, False)):
             return bl
     t = html.unescape(re.sub(r"<[^>]+>", " ", t))
     absaetze = [glatt(a) for a in re.split(r"\n\s*\n|\r?\n", t) if glatt(a)]
@@ -365,6 +369,8 @@ def seite(quelltext: str, url: str) -> dict[str, Any]:
     artikel = [x for x in ld if _arten(x) & ARTIKEL_ARTEN]
     haupt = max(artikel, key=lambda x: (bool(x.get("articleBody")), len(x)), default={})
     kopf = meta.get("og:title") or glatt(haupt.get("headline")) or h1 or titel
+    vorn = re.split(r"\s+\|\s+", kopf)[0]  # „Titel | Name der Seite“
+    kopf = vorn if len(vorn) >= 25 else kopf
     bezahl = (any(_nicht_frei(x) for x in ld)
               or meta.get("article:content_tier", "").lower() in GESPERRT
               or meta.get("isaccessibleforfree", "").lower() == "false"
@@ -380,6 +386,11 @@ def seite(quelltext: str, url: str) -> dict[str, Any]:
         # Bei einer Bezahlschranke steht der Hinweis auf der Seite, und vom Artikel ist nur der Anfang da
         treffer = BEZAHL.search(b.text({"script", "style", "nav", "footer", "head", "template"}))
         bezahl = bool(treffer) and (n < 1800 or any(BEZAHL.search(t) for _, t in bloecke))
+    # Übersichts- und Startseiten sind keine Artikel
+    seitenname = meta.get("og:site_name", "").casefold()
+    if not artikel and (kopf.casefold() == seitenname or meta.get("og:type", "").lower() == "website"
+                        and not (meta.get("article:published_time") or meta.get("date"))):
+        bloecke, n = [], 0
     ende = bloecke[-1][1] if bloecke else ""
     kurz = n < 250 or (n < 900 and bool(re.search(r"(?:…|\.\.\.|\[…\]|weiterlesen)$", ende)))
     keys = haupt.get("keywords")

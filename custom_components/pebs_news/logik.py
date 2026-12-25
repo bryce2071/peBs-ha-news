@@ -103,11 +103,14 @@ class Umkreis:
     def __init__(self, orte: list[dict[str, Any]], radius: float, kreise: list[str], land: str) -> None:
         self.drin: dict[str, dict[str, Any]] = {}
         umland: set[str] = set()
+        self._staedtchen: set[str] = set()
         for o in sorted(orte, key=lambda o: (not o.get("eigen"), o["km"])):
             if o["km"] <= radius or o.get("eigen"):
                 self.drin.setdefault(o["name"], o)
             elif o["art"] in ("city", "town", "village"):
                 umland.add(o["name"])
+                if o["art"] == "town":
+                    self._staedtchen.add(o["name"])
         # Kreis „Landkreis Rastatt“: der Zusatz macht den Unterschied zum Ort
         self.kreise = [n for k in kreise if (n := k.strip())]
         kurz = [f"{v} {re.sub(r'^(?:Landkreis|Kreis|Stadtkreis) ', '', k)}" for k in self.kreise if k.startswith(("Landkreis", "Kreis"))
@@ -119,6 +122,11 @@ class Umkreis:
     def sicher(self, o: dict[str, Any]) -> bool:
         n = o["name"]
         return bool(o.get("eigen")) and len(n) >= 5 or o["art"] in ("city", "town") and (len(n) >= 6 or "-" in n)
+
+    def _gegend(self, namen: set[str]) -> bool:
+        """Belegen die übrigen Namen, dass es um diese Gegend geht? Große Städte weiter weg stehen auch in Listen aus dem ganzen Land."""
+        belege = [n for n in namen if n not in self._namen or n in self.drin and self.drin[n]["art"] in ("city", "town") or n in self._staedtchen]
+        return bool(belege) or len(namen & set(self.drin)) >= 2
 
     def _finden(self, text: str) -> dict[str, int]:
         aus: dict[str, int] = {}
@@ -139,8 +147,7 @@ class Umkreis:
             punkte = oben.get(name, 0) * 3 + unten.get(name, 0)
             if punkte < 2:  # einmal nebenbei erwähnt
                 continue
-            andere = alle - {name}
-            if not self.sicher(o) and not andere and not (self._land and self._land in f"{teaser} {text}" and name in titel and len(name) >= 6
+            if not self.sicher(o) and not self._gegend(alle - {name}) and not (self._land and self._land in f"{teaser} {text}" and name in titel and len(name) >= 6
                                                           and o["art"] != "suburb"):
                 continue
             aus.append((-punkte - 10 * (name in vorn), o["km"], name))
