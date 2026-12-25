@@ -177,7 +177,7 @@ class NewsKern:
 
     def _wieder_pruefen(self) -> None:
         """Was bisher nicht passte, kann nach neuen Einstellungen passen."""
-        self.daten["geprueft"] = {k: v for k, v in self.daten["geprueft"].items() if v[0] not in ("fremd", "gefiltert")}
+        self.daten["geprueft"] = {k: v for k, v in self.daten["geprueft"].items() if v[0] not in ("fremd", "gefiltert", "doppelt")}
 
     # ------------------------------------------------------------ Suchen
 
@@ -338,7 +338,7 @@ class NewsKern:
         neu = logik.abdruck(a["titel"], " ".join(t for art, t in a["text"] if art != "h")[:2500])
         for k2, b in self.daten["artikel"].items():
             d = lesen.zeitpunkt(b["datum"])
-            if d and abs(d - datum) <= timedelta(days=2) and logik.gleiche_meldung(neu, self._abdruck(k2, b)):
+            if d and abs(d - datum) <= timedelta(days=2) and logik.gleiche_meldung(neu, self._abdruck(k2, b), logik.rechner(a["url"]) == logik.rechner(b["url"])):
                 return b
         self._abdruecke[k] = neu
         return None

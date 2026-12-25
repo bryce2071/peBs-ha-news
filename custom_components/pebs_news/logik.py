@@ -232,13 +232,16 @@ def abdruck(titel: str, text: str) -> tuple[set[str], set[str]]:
     return _menge(titel), {" ".join(w[i:i + 3]) for i in range(len(w) - 2)}
 
 
-def gleiche_meldung(a: tuple[set[str], set[str]], b: tuple[set[str], set[str]]) -> bool:
-    """Dieselbe Meldung auf zwei Seiten (oft von einer Agentur): fast gleicher Text oder fast gleicher Titel."""
+def gleiche_meldung(a: tuple[set[str], set[str]], b: tuple[set[str], set[str]], selbe_seite: bool = False) -> bool:
+    """Dieselbe Meldung auf zwei Seiten (oft von einer Agentur): fast gleicher Text oder fast gleicher Titel.
+
+    Artikel derselben Webseite teilen sich oft Standardsätze – dort muss fast alles übereinstimmen.
+    """
 
     def anteil(x: set[str], y: set[str]) -> float:
         return len(x & y) / min(len(x), len(y)) if x and y else 0.0
 
-    if anteil(a[1], b[1]) >= 0.45:
+    if anteil(a[1], b[1]) >= (0.85 if selbe_seite else 0.45):
         return True
     gemeinsam = len(a[0] & b[0])
     return gemeinsam >= 4 and gemeinsam / len(a[0] | b[0]) >= 0.65
