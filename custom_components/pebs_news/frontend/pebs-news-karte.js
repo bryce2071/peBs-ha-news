@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1657,14 +1657,20 @@ class PebsNewsKarte extends HTMLElement {
   }
 
   _leiste() {
-    const d = this._d, neu = this._liste().filter((a) => !a.gelesen).length;
+    const d = this._d;
     if (!d.artikel.length) return "";
     const wahl = (name, texte, wert, titel) => `<select data-ansicht="${name}" aria-label="${titel}" title="${titel}">${Object.entries(texte).map(([id, t]) => `<option value="${id}"${id === wert ? " selected" : ""}>${t}</option>`).join("")}</select>`;
-    const wo = this._kat ? d.kategorien[this._kat] : "";
     return `<div class="leiste">${wahl("sort", SORTIERUNG, this._sort, "Sortieren")}${wahl("gruppe", GRUPPEN, this._gruppe, "Gruppieren")}</div><div class="leiste"><div class="umschalter" role="group" aria-label="Anzeigen">${Object.entries(FILTER).map(([id, t]) => `<button type="button" class="${this._filter === id ? "an" : ""}" data-aktion="filter" data-filter="${id}" aria-pressed="${this._filter === id}">${t}</button>`).join("")}</div>
       ${d.rueckgaengig ? `<button type="button" class="knopf flach klein" data-aktion="rueck"><ha-icon icon="mdi:undo"></ha-icon><span>Rückgängig (${zahl(d.rueckgaengig)})</span></button>` : ""}
-      ${neu ? (this._frage ? `<span class="frage">${zahl(neu)} als gelesen markieren? <button type="button" class="knopf klein" data-aktion="alle-ja">Ja</button><button type="button" class="knopf flach klein" data-aktion="alle-nein">Nein</button></span>`
-        : `<button type="button" class="knopf flach klein" data-aktion="alle"><ha-icon icon="mdi:check-all"></ha-icon><span>${wo ? `${esc(wo)}: alle` : "Alle"} gelesen</span></button>`) : ""}</div>`;
+      ${this._alleKnopf()}</div>`;
+  }
+
+  /* „Alle gelesen“ für die ganze Auswahl, mit Rückfrage – oben und, wenn es keine Gruppen gibt, auch unter der Liste */
+  _alleKnopf() {
+    const neu = this._liste().filter((a) => !a.gelesen).length, wo = this._kat ? this._d.kategorien[this._kat] : "";
+    if (!neu) return "";
+    return this._frage ? `<span class="frage">${zahl(neu)} als gelesen markieren? <button type="button" class="knopf klein" data-aktion="alle-ja">Ja</button><button type="button" class="knopf flach klein" data-aktion="alle-nein">Nein</button></span>`
+      : `<button type="button" class="knopf flach klein" data-aktion="alle"><ha-icon icon="mdi:check-all"></ha-icon><span>${wo ? `${esc(wo)}: alle` : "Alle"} gelesen</span></button>`;
   }
 
   _artikelListe() {
@@ -1678,25 +1684,33 @@ class PebsNewsKarte extends HTMLElement {
     // Überschrift mit der Zahl der neuen Artikel; „Alle gelesen“ gilt nur für diese Gruppe
     const kopf = (schluessel, text, liste, icon = "") => {
       const neu = liste.filter((a) => !a.gelesen).length;
-      return `<div class="gruppe"><h2>${icon}${esc(text)}${neu ? `<span class="gesamt">${zahl(neu)} neu</span>` : ""}</h2>${neu ? `<button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen</span></button>` : ""}</div>`;
+      return `<div class="gruppe" data-kopf="${esc(schluessel)}"><h2>${icon}${esc(text)}${neu ? `<span class="gesamt">${zahl(neu)} neu</span>` : ""}</h2>${neu ? `<button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen</span></button>` : ""}</div>`;
+    };
+    // Derselbe Knopf noch einmal unter der Gruppe, damit man nach dem Lesen nicht hochscrollen muss.
+    // data-kopf/data-fuss: eindeutige Merkmale für PebsPosition, sonst springt die Ansicht beim Verschwinden zur nächsten Gruppe
+    const fuss = (schluessel, text, liste) => {
+      const neu = liste.filter((a) => !a.gelesen).length;
+      return neu ? `<div class="gruppe-fuss" data-fuss="${esc(schluessel)}"><button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>${esc(text)}: alle gelesen (${zahl(neu)})</span></button></div>` : "";
     };
     if (this._gruppe === "kategorie" && !this._kat) {
       return Object.keys(d.kategorien).map((k) => {
         const liste = alle.filter((a) => a.kategorie === k), ganz = this._ganzeGruppe.has(k) || liste.length <= JE_GRUPPE + 1;
         if (!liste.length) return "";
         return kopf(`k:${k}`, d.kategorien[k], liste, `<ha-icon icon="${KATEGORIE[k][0]}" style="color:var(--k-${k})"></ha-icon>`) + (ganz ? liste : liste.slice(0, JE_GRUPPE)).map((a) => this._zeile(a)).join("")
-          + (ganz ? "" : `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="gruppe-ganz" data-gruppe="${k}">Alle ${zahl(liste.length)} zeigen</button></div>`);
+          + (ganz ? "" : `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="gruppe-ganz" data-gruppe="${k}">Alle ${zahl(liste.length)} zeigen</button></div>`) + fuss(`k:${k}`, d.kategorien[k], liste);
       }).join("");
     }
     const inGruppe = (a) => this._gruppenName(a);
+    const ende = (t) => (t ? fuss(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t)) : "");
     let letzter = "";
     const zeilen = alle.slice(0, this._anzahl).map((a) => {
-      const t = inGruppe(a), h = t && t !== letzter ? kopf(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t)) : "";
+      const t = inGruppe(a), h = t && t !== letzter ? ende(letzter) + kopf(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t)) : "";
       letzter = t;
       return h + this._zeile(a);
     }).join("");
     const mehr = alle.length - this._anzahl;
-    return zeilen + (mehr > 0 ? `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="mehr">${Math.min(mehr, 30)} weitere zeigen (noch ${zahl(mehr)})</button></div>` : "");
+    return zeilen + (mehr > 0 ? `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="mehr">${Math.min(mehr, 30)} weitere zeigen (noch ${zahl(mehr)})</button></div>` : "")
+      + (letzter ? ende(letzter) : this._alleKnopf() && `<div class="gruppe-fuss">${this._alleKnopf()}</div>`);
   }
 
   /* Bei „Neue Artikel oben“ wären Tage doppelt – dann heißen die Gruppen Neu und Gelesen */
@@ -1795,7 +1809,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Quelle und Datum</b> stehen unter jedem Artikel. Ein Tipp auf die Quelle öffnet das Original.",
       "<b>Im Menü links</b> steht neben „News“ dieselbe Zahl neuer Artikel wie oben in der Karte. Ist alles gelesen, verschwindet sie.",
       "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Das liegt manchmal daneben.",
-      "<b>„Alle gelesen“</b> oben gilt für alles, was du gerade ausgewählt hast, an einer Gruppe nur für diese Gruppe. Es lässt sich 10 Minuten lang rückgängig machen.",
+      "<b>„Alle gelesen“</b> oben gilt für alles, was du gerade ausgewählt hast, an einer Gruppe nur für diese Gruppe. Derselbe Knopf steht auch <b>unter jeder Gruppe</b> (ohne Gruppen unter der Liste), mit der Zahl der Artikel, die er markiert. Es lässt sich 10 Minuten lang rückgängig machen.",
       "<b>Merken</b> bewahrt einen Artikel dauerhaft auf, andere verschwinden nach der eingestellten Zahl von Tagen.",
       "<b>Dieselbe Meldung</b> auf mehreren Seiten steht nur einmal in der Liste, die anderen Seiten stehen unten im Artikel.",
     ]) : "") + teil("suche", "mdi:magnify", "So funktioniert’s: Wörter und Umkreis", [
@@ -1968,6 +1982,7 @@ class PebsNewsKarte extends HTMLElement {
       .chip.gross { font-size: 14px; min-height: 40px; padding: 7px 13px; } .chip.an { background: var(--akzent); border-color: var(--akzent); color: var(--text-primary-color, #fff); } .chip i { font-style: normal; font-weight: 700; font-size: 12px; border-radius: 999px; padding: 1px 7px; background: var(--akzent); color: var(--text-primary-color, #fff); } .chip.an i { background: rgba(0,0,0,.28); color: #fff; } .chip.plus { border-style: dashed; }
       input:not([type=checkbox]) { font: inherit; font-size: 16px; padding: 9px 10px; border: 1px solid var(--rand); border-radius: 10px; background-color: var(--card-background-color, #fff); color: var(--primary-text-color); box-sizing: border-box; min-width: 0; width: 100%; } input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--akzent); }
       .leiste { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; } .umschalter { display: inline-flex; border: 1px solid var(--rand); border-radius: 10px; overflow: hidden; } .umschalter button { border: 0; background: transparent; color: var(--primary-text-color); padding: 8px 13px; min-height: 40px; cursor: pointer; font-size: 14px; } .umschalter .an { background: var(--akzent); color: var(--text-primary-color, #fff); } .frage { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+      .gruppe-fuss { display: flex; justify-content: flex-end; padding: 10px 0 4px; }
       .gruppe { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 18px 0 4px; border-bottom: 1px solid var(--rand); padding-bottom: 5px; min-height: 40px; } .gruppe h2 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 16px; color: var(--primary-text-color); }
       .gesamt { display: inline-block; background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 700; line-height: 1.4; }
       .quelle { margin: 0; padding: 0 12px 10px 4px; font-size: 12.5px; color: var(--ink2); } .neu .quelle, .auf .quelle { padding-left: 12px; } .quelle a { font-weight: 600; text-decoration: none; padding: 6px 0; } .quelle a:hover { text-decoration: underline; } .quelle ha-icon { --mdc-icon-size: 13px; margin-left: 2px; }
