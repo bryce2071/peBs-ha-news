@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1793,6 +1793,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Oben</b> wählst du den Bereich: alles, der Umkreis oder eines deiner Suchwörter. Die Zahl daneben zählt die neuen Artikel, ebenso bei den Kategorien und an jeder Gruppe.",
       "<b>Sortieren und gruppieren:</b> nach Datum des Artikels oder neue zuerst, gruppiert nach Tag oder Kategorie. Dieses Gerät merkt sich deine Wahl.",
       "<b>Quelle und Datum</b> stehen unter jedem Artikel. Ein Tipp auf die Quelle öffnet das Original.",
+      "<b>Im Menü links</b> steht neben „News“ dieselbe Zahl neuer Artikel wie oben in der Karte. Ist alles gelesen, verschwindet sie.",
       "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Das liegt manchmal daneben.",
       "<b>„Alle gelesen“</b> oben gilt für alles, was du gerade ausgewählt hast, an einer Gruppe nur für diese Gruppe. Es lässt sich 10 Minuten lang rückgängig machen.",
       "<b>Merken</b> bewahrt einen Artikel dauerhaft auf, andere verschwinden nach der eingestellten Zahl von Tagen.",
@@ -1992,6 +1993,47 @@ class PebsNewsKarte extends HTMLElement {
     `;
   }
 }
+
+/* Zahl der neuen Artikel am Menüpunkt „News“ in der Seitenleiste.
+ * Home Assistant hat dafür keine Schnittstelle. Die Zahl hängt deshalb als eigenes Element am Menüpunkt und nutzt die
+ * Darstellung (.badge) der Benachrichtigungen. Findet sich der Menüpunkt nicht, passiert nichts. */
+const PebsNewsMenue = {
+  pfad: "pebs-news",
+  anzahl(hass) {
+    const id = Object.values(hass.entities || {}).find((e) => e.platform === DOMAIN && e.translation_key === "ungelesen")?.entity_id;
+    return Math.max(0, parseInt(hass.states?.[id || `sensor.${DOMAIN}_ungelesen`]?.state, 10) || 0);
+  },
+  zeigen() {
+    const ha = document.querySelector("home-assistant");
+    const leiste = ha?.shadowRoot?.querySelector("home-assistant-main")?.shadowRoot?.querySelector("ha-sidebar");
+    const punkt = leiste?.shadowRoot?.getElementById(`sidebar-panel-${this.pfad}`);
+    if (!punkt || !ha.hass) return;
+    const n = this.anzahl(ha.hass), text = n > 999 ? "999+" : String(n);
+    // „end“ steht rechts im offenen Menü, „start“ am Symbol, wenn das Menü eingeklappt ist
+    for (const platz of ["start", "end"]) {
+      let el = punkt.querySelector(`:scope > .pebs-news-zahl[slot="${platz}"]`);
+      if (!n) { el?.remove(); continue; }
+      if (!el) {
+        el = document.createElement("span");
+        el.className = "badge pebs-news-zahl";
+        el.slot = platz;
+        if (platz === "start") {
+          el.setAttribute("aria-hidden", "true");
+          el.style.cssText = "position:absolute;top:4px;left:26px;font-size:.65em;line-height:1.6;padding:0 4px;";
+        }
+        punkt.append(el);
+      }
+      if (el.textContent !== text) { el.textContent = text; el.title = `${text} neue Artikel`; }
+    }
+  },
+  starten() {
+    if (window.__pebsNewsMenue) return;
+    const los = () => { try { this.zeigen(); } catch (_e) { /* Menü anders aufgebaut: ohne Zahl */ } };
+    window.__pebsNewsMenue = setInterval(los, 1500);
+    los();
+  },
+};
+PebsNewsMenue.starten();
 
 if (!customElements.get("pebs-news-karte")) {
   customElements.define("pebs-news-karte", PebsNewsKarte);

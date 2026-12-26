@@ -17,6 +17,7 @@
 - `netz.py`: alle Abrufe. Eigene Kennung, `robots.txt`, Pausen je Anbieter; Weiterleitungen einzeln geprüft.
 - `kern.py`: Speicher, Suchlauf, Dienste. `geprueft` merkt sich je Adresse, warum sie nicht gezeigt wird, damit keine Seite zweimal geholt wird; nach Änderungen an Wörtern oder Umkreis werden „fremd“ und „gefiltert“ dort gelöscht.
 - Wortliste `themen`: `ausschliessen`, `lokal`, `allgemein`. Finden + allgemein = Suchthema mit eigenem Knopf, Finden + lokal = Bedingung für den Umkreis, Ausschließen = Filter im angekreuzten Bereich.
+- `PebsNewsMenue` in der Karte: Zahl am Menüpunkt `/pebs-news`. Hängt am Aufbau von `ha-sidebar` (`#sidebar-panel-<pfad>`, `.badge`) – nach Frontend-Umbauen prüfen.
 - Google News wird nicht genutzt (dessen `robots.txt` erlaubt es nicht).
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.
 
