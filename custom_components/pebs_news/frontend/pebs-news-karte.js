@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -31,6 +31,8 @@ const KATEGORIE = {
   verkehr: ["mdi:road-variant", "#b35c00"], wirtschaft: ["mdi:factory", "#0b7285"], kultur: ["mdi:drama-masks", "#c2255c"],
   wetter: ["mdi:weather-partly-cloudy", "#1779a8"], gesundheit: ["mdi:school", "#a8324a"], sonstiges: ["mdi:newspaper-variant-outline", "#5f6b76"],
 };
+// Farbe je Gruppe: Kategorien behalten ihre, Tage bekommen eine je Wochentag (Sonntag zuerst) – Nachbartage unterscheiden sich so immer
+const TAGESFARBE = ["#8a5a2b", "#1e63c4", "#b35c00", "#2b8a3e", "#7a4bb5", "#0b7285", "#c2255c"];
 const FILTER = { neu: "Neu", gelesen: "Gelesen", alle: "Alle", gemerkt: "Gemerkt" };
 const SORTIERUNG = { neueste: "Datum: neueste zuerst", aelteste: "Datum: älteste zuerst", neu: "Neue Artikel oben" };
 const GRUPPEN = { tag: "Nach Tag", kategorie: "Nach Kategorie", keine: "Ohne Gruppen" };
@@ -1682,47 +1684,58 @@ class PebsNewsKarte extends HTMLElement {
         : gefiltert ? "Dazu gibt es keinen Artikel." : this._filter === "neu" ? "Alles gelesen." : this._filter === "gelesen" ? "Hier ist noch nichts gelesen." : this._filter === "gemerkt" ? "Noch nichts gemerkt." : "Zurzeit gibt es hier keine Artikel.");
     }
     // Überschrift mit der Zahl der neuen Artikel; „Alle gelesen“ gilt nur für diese Gruppe
-    const kopf = (schluessel, text, liste, icon = "") => {
+    const kopf = (schluessel, text, liste, farbe, icon = "") => {
       const neu = liste.filter((a) => !a.gelesen).length;
-      return `<div class="gruppe" data-kopf="${esc(schluessel)}"><h2>${icon}${esc(text)}${neu ? `<span class="gesamt">${zahl(neu)} neu</span>` : ""}</h2>${neu ? `<button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen</span></button>` : ""}</div>`;
+      return `<div class="gruppe" data-kopf="${esc(schluessel)}" style="--g:${farbe}"><h2>${icon}${esc(text)}${neu ? `<span class="gesamt">${zahl(neu)} neu</span>` : ""}</h2>${neu ? `<button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen</span></button>` : ""}</div>`;
     };
     // Derselbe Knopf noch einmal unter der Gruppe, damit man nach dem Lesen nicht hochscrollen muss.
     // data-kopf/data-fuss: eindeutige Merkmale für PebsPosition, sonst springt die Ansicht beim Verschwinden zur nächsten Gruppe
-    const fuss = (schluessel, text, liste) => {
-      const neu = liste.filter((a) => !a.gelesen).length;
-      return neu ? `<div class="gruppe-fuss" data-fuss="${esc(schluessel)}"><button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>${esc(text)}: alle gelesen (${zahl(neu)})</span></button></div>` : "";
+    // Kopf, Artikel und Fuß bilden zusammen einen farbigen Kasten. Sie liegen bewusst nebeneinander statt in einem Element: PebsPosition sucht den Nachbarn.
+    const fuss = (schluessel, text, liste, farbe, gezeigt = liste.length) => {
+      const neu = liste.filter((a) => !a.gelesen).length, n = liste.length;
+      return `<div class="fuss" data-fuss="${esc(schluessel)}" style="--g:${farbe}"><span>${gezeigt < n ? `<b>${esc(text)}</b> · ${zahl(gezeigt)} von ${zahl(n)} Artikeln` : `Ende <b>${esc(text)}</b> · ${zahl(n)} Artikel`}</span>${neu ? `<button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen (${zahl(neu)})</span></button>` : ""}</div>`;
     };
     if (this._gruppe === "kategorie" && !this._kat) {
       return Object.keys(d.kategorien).map((k) => {
         const liste = alle.filter((a) => a.kategorie === k), ganz = this._ganzeGruppe.has(k) || liste.length <= JE_GRUPPE + 1;
         if (!liste.length) return "";
-        return kopf(`k:${k}`, d.kategorien[k], liste, `<ha-icon icon="${KATEGORIE[k][0]}" style="color:var(--k-${k})"></ha-icon>`) + (ganz ? liste : liste.slice(0, JE_GRUPPE)).map((a) => this._zeile(a)).join("")
-          + (ganz ? "" : `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="gruppe-ganz" data-gruppe="${k}">Alle ${zahl(liste.length)} zeigen</button></div>`) + fuss(`k:${k}`, d.kategorien[k], liste);
+        const farbe = KATEGORIE[k][1], sichtbar = ganz ? liste : liste.slice(0, JE_GRUPPE);
+        return kopf(`k:${k}`, d.kategorien[k], liste, farbe, `<ha-icon icon="${KATEGORIE[k][0]}"></ha-icon>`) + sichtbar.map((a) => this._zeile(a, farbe)).join("")
+          + (ganz ? "" : `<div class="mitte ing" style="--g:${farbe}"><button type="button" class="knopf flach klein" data-aktion="gruppe-ganz" data-gruppe="${k}">Alle ${zahl(liste.length)} zeigen</button></div>`) + fuss(`k:${k}`, d.kategorien[k], liste, farbe, sichtbar.length);
       }).join("");
     }
     const inGruppe = (a) => this._gruppenName(a);
-    const ende = (t) => (t ? fuss(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t)) : "");
-    let letzter = "";
-    const zeilen = alle.slice(0, this._anzahl).map((a) => {
-      const t = inGruppe(a), h = t && t !== letzter ? ende(letzter) + kopf(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t)) : "";
+    const sichtbar = alle.slice(0, this._anzahl);
+    const ende = (t) => (t ? fuss(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t), farbe, sichtbar.filter((x) => inGruppe(x) === t).length) : "");
+    let letzter = "", farbe = "";
+    const zeilen = sichtbar.map((a) => {
+      const t = inGruppe(a);
+      let h = "";
+      if (t && t !== letzter) {
+        h = ende(letzter);
+        farbe = this._gruppenFarbe(a);
+        h += kopf(`t:${t}`, t, alle.filter((x) => inGruppe(x) === t), farbe);
+      }
       letzter = t;
-      return h + this._zeile(a);
+      return h + this._zeile(a, farbe);
     }).join("");
     const mehr = alle.length - this._anzahl;
-    return zeilen + (mehr > 0 ? `<div class="mitte"><button type="button" class="knopf flach klein" data-aktion="mehr">${Math.min(mehr, 30)} weitere zeigen (noch ${zahl(mehr)})</button></div>` : "")
+    return zeilen + (mehr > 0 ? `<div class="mitte${letzter ? " ing" : ""}"${letzter ? ` style="--g:${farbe}"` : ""}><button type="button" class="knopf flach klein" data-aktion="mehr">${Math.min(mehr, 30)} weitere zeigen (noch ${zahl(mehr)})</button></div>` : "")
       + (letzter ? ende(letzter) : this._alleKnopf() && `<div class="gruppe-fuss">${this._alleKnopf()}</div>`);
   }
 
   /* Bei „Neue Artikel oben“ wären Tage doppelt – dann heißen die Gruppen Neu und Gelesen */
   _gruppenName(a) { return this._gruppe !== "tag" ? "" : this._sort === "neu" ? (this._alsNeu(a) ? "Neu" : "Gelesen") : tag(a.datum); }
 
+  _gruppenFarbe(a) { return this._sort === "neu" ? (this._alsNeu(a) ? "#0b6fa4" : "#5f6b76") : TAGESFARBE[new Date(a.datum).getDay()] || "#5f6b76"; }
+
   _marke(a) { const [icon] = KATEGORIE[a.kategorie]; return `<span class="marke" style="--k:var(--k-${a.kategorie})"><ha-icon icon="${icon}"></ha-icon>${esc(this._d.kategorien[a.kategorie])}</span>`; }
 
-  _zeile(a) {
+  _zeile(a, farbe = "") {
     const auf = this._auf === a.id, neu = !a.gelesen;
     const themen = this._d.themen.filter((t) => a.themen.includes(t.id)).map((t) => t.name);
     const wo = [a.orte.length ? `${a.orte[0]}${a.km === null ? "" : ` (${zahl(a.km, a.km < 10 ? 1 : 0)} km)`}` : "", ...themen].filter(Boolean);
-    return `<article class="artikel${neu ? " neu" : ""}${auf ? " auf" : ""}" data-id="${esc(a.id)}"><button type="button" class="zeile" data-aktion="auf" data-artikel="${esc(a.id)}" aria-expanded="${auf}">
+    return `<article class="artikel${neu ? " neu" : ""}${auf ? " auf" : ""}${farbe ? " ing" : ""}" data-id="${esc(a.id)}"${farbe ? ` style="--g:${farbe}"` : ""}><button type="button" class="zeile" data-aktion="auf" data-artikel="${esc(a.id)}" aria-expanded="${auf}">
       ${web(a.bild) && !auf ? `<span class="bild"><img src="${esc(a.bild)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>` : ""}
       <span class="z-text"><span class="oben">${neu ? `<span class="neu-marke">NEU</span>` : ""}${this._marke(a)}${a.gemerkt ? `<ha-icon class="stern" icon="mdi:bookmark" title="Gemerkt"></ha-icon>` : ""}</span>
       <b>${esc(a.titel)}</b>${wo.length ? `<small class="wo"><ha-icon icon="${a.orte.length ? "mdi:map-marker" : "mdi:tag-outline"}"></ha-icon>${esc(wo.join(" · "))}</small>` : ""}</span>
@@ -1806,6 +1819,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Artikel antippen</b> klappt den ganzen Text auf und markiert ihn als gelesen. Neue sind farbig und tragen „NEU“. Der Lesestand gilt für alle, die das Dashboard nutzen.",
       "<b>Oben</b> wählst du den Bereich: alles, der Umkreis oder eines deiner Suchwörter. Die Zahl daneben zählt die neuen Artikel, ebenso bei den Kategorien und an jeder Gruppe.",
       "<b>Sortieren und gruppieren:</b> nach Datum des Artikels oder neue zuerst, gruppiert nach Tag oder Kategorie. Dieses Gerät merkt sich deine Wahl.",
+      "<b>Farbige Kästen:</b> Jede Gruppe hat eine eigene Farbe, vom Balken oben bis zur Zeile „Ende …“ unten. Bei Tagen hat jeder Wochentag seine Farbe, bei Kategorien ist es die Farbe der Kategorie.",
       "<b>Quelle und Datum</b> stehen unter jedem Artikel. Ein Tipp auf die Quelle öffnet das Original.",
       "<b>Im Menü links</b> steht neben „News“ dieselbe Zahl neuer Artikel wie oben in der Karte. Ist alles gelesen, verschwindet sie.",
       "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Das liegt manchmal daneben.",
@@ -1983,12 +1997,17 @@ class PebsNewsKarte extends HTMLElement {
       input:not([type=checkbox]) { font: inherit; font-size: 16px; padding: 9px 10px; border: 1px solid var(--rand); border-radius: 10px; background-color: var(--card-background-color, #fff); color: var(--primary-text-color); box-sizing: border-box; min-width: 0; width: 100%; } input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--akzent); }
       .leiste { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; } .umschalter { display: inline-flex; border: 1px solid var(--rand); border-radius: 10px; overflow: hidden; } .umschalter button { border: 0; background: transparent; color: var(--primary-text-color); padding: 8px 13px; min-height: 40px; cursor: pointer; font-size: 14px; } .umschalter .an { background: var(--akzent); color: var(--text-primary-color, #fff); } .frage { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
       .gruppe-fuss { display: flex; justify-content: flex-end; padding: 10px 0 4px; }
-      .gruppe { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 18px 0 4px; border-bottom: 1px solid var(--rand); padding-bottom: 5px; min-height: 40px; } .gruppe h2 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 16px; color: var(--primary-text-color); }
+      .gruppe, .ing, .fuss { --gf: color-mix(in srgb, var(--g) 88%, #000); box-sizing: border-box; }
+      .gruppe { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; margin: 28px 0 0; padding: 8px 10px 8px 14px; min-height: 56px; border-radius: 16px 16px 0 0; background: var(--gf); } .gruppe h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; font-weight: 700; color: #fff; }
+      .gruppe .gesamt { background: #fff; color: var(--gf); } .gruppe .knopf.flach { color: #fff; border-color: rgba(255,255,255,.65); } .gruppe .knopf:focus-visible { outline-color: #fff; }
+      .ing { border-left: 3px solid var(--gf); border-right: 3px solid var(--gf); background: color-mix(in srgb, var(--g) 7%, transparent); }
+      .fuss { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin: 0 0 28px; padding: 8px 10px 8px 14px; min-height: 44px; border: 3px solid var(--gf); border-top: 0; border-radius: 0 0 16px 16px; background: color-mix(in srgb, var(--g) 24%, transparent); font-size: 13.5px; } .fuss .knopf.flach { background: var(--card-background-color, #fff); border-color: var(--gf); }
       .gesamt { display: inline-block; background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 700; line-height: 1.4; }
       .quelle { margin: 0; padding: 0 12px 10px 4px; font-size: 12.5px; color: var(--ink2); } .neu .quelle, .auf .quelle { padding-left: 12px; } .quelle a { font-weight: 600; text-decoration: none; padding: 6px 0; } .quelle a:hover { text-decoration: underline; } .quelle ha-icon { --mdc-icon-size: 13px; margin-left: 2px; }
       select { font: inherit; font-size: 14px; padding: 8px 9px; min-height: 40px; border: 1px solid var(--rand); border-radius: 10px; background: var(--card-background-color, #fff); color: var(--primary-text-color); min-width: 0; flex: 0 1 auto; }
       .artikel { border-bottom: 1px solid var(--rand); } .artikel.neu { background: color-mix(in srgb, var(--akzent) 11%, transparent); box-shadow: inset 4px 0 0 var(--akzent); } .artikel.neu .zeile { padding-left: 12px; }
       .artikel.auf { background: var(--wash); border-radius: 12px; margin: 6px 0; } .artikel.auf .zeile { padding-left: 12px; }
+      .artikel.ing .zeile { padding-left: 10px; padding-right: 6px; } .artikel.ing .quelle { padding-left: 10px; } .artikel.ing.neu .zeile, .artikel.ing.neu .quelle { padding-left: 14px; } .artikel.ing.auf { border-radius: 0; margin: 0; } .mitte.ing { margin: 0; padding: 14px 0; }
       .zeile { display: flex; align-items: flex-start; gap: 11px; width: 100%; border: 0; background: none; color: inherit; text-align: left; padding: 11px 4px 5px; cursor: pointer; } .pfeil { flex: none; align-self: center; color: var(--ink2); }
       .bild { flex: 0 0 104px; aspect-ratio: 4/3; border-radius: 9px; overflow: hidden; background: var(--wash); } .bild img { width: 100%; height: 100%; object-fit: cover; display: block; } .bild:has(img.weg), img.weg { display: none; }
       .z-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; } .z-text b { font-weight: 500; font-size: 15.5px; line-height: 1.3; overflow-wrap: anywhere; } .neu .z-text b, .auf .z-text b { font-weight: 700; } .z-text small { color: var(--ink2); font-size: 12.5px; } .wo { display: flex; align-items: center; gap: 3px; } .wo ha-icon { --mdc-icon-size: 14px; }
