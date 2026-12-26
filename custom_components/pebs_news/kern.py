@@ -44,9 +44,14 @@ GRUENDE = ("bezahl", "kurz", "gesperrt", "fremd", "gefiltert", "sprache", "alt")
 
 def _vorgabe() -> dict[str, Any]:
     return {"artikel": {}, "geprueft": {}, "themen": [], "quellen": [], "aus": [], "zeiger": 0, "am": "", "fehler": "",
+            "kategorien_stand": logik.KATEGORIEN_STAND,
             "lokal": {"an": True, "lat": None, "lon": None, "name": "", "radius": RADIUS_KM, "orte": None, "orte_am": "",
                       "orte_fuer": "", "fehler": ""},
             "einstellungen": {"minuten": MINUTEN, "tage": TAGE, "kurze": False, "ohne_kategorien": []}}
+
+
+def _kategorie(a: dict[str, Any], rubrik: str) -> str:
+    return logik.kategorie(a["titel"], a["teaser"], " ".join(t for _, t in a["text"]), a["url"], rubrik)
 
 
 def _wahr(w: Any) -> bool:
@@ -95,7 +100,18 @@ class NewsKern:
             neu["artikel"] = {k: a for k, a in neu["artikel"].items() if a["gemerkt"]
                               or a["titel"].casefold() != a["quelle"].casefold() and _ist_deutsch(a)}
             self.daten = neu
+            if daten.get("kategorien_stand") != logik.KATEGORIEN_STAND:
+                await self.hass.async_add_executor_job(self._kategorien_neu)
+                neu["kategorien_stand"] = logik.KATEGORIEN_STAND
+                self._store.async_delay_save(lambda: self.daten, 30)
         self._umkreis_bauen()
+
+    def _kategorien_neu(self) -> None:
+        """Vorhandene Artikel nach geänderten Regeln einordnen."""
+        for a in self.daten["artikel"].values():
+            k = _kategorie(a, a.get("rubrik", ""))
+            if k != "sonstiges" or "rubrik" in a:  # ohne gemerkte Rubrik (vor 1.5.0) ist „sonstiges“ nicht besser als das Bisherige
+                a["kategorie"] = k
 
     async def async_start(self) -> None:
         self._ab.append(async_track_time_interval(self.hass, self._regelmaessig, timedelta(minutes=1)))
@@ -333,7 +349,8 @@ class NewsKern:
         if grund:
             self._pruefung(k, grund, rechner)
             return 0
-        a["kategorie"] = logik.kategorie(a["titel"], a["teaser"], " ".join(t for _, t in a["text"]), a["url"], s["rubrik"])
+        a["rubrik"] = s["rubrik"][:200]
+        a["kategorie"] = _kategorie(a, a["rubrik"])
         self._quellen_lernen(rechner, s["feeds"], a["quelle"])
         if zwilling := self._zwilling(k, a, datum):
             if a["url"] != zwilling["url"] and all(x["url"] != a["url"] for x in zwilling["auch"]):
@@ -406,7 +423,7 @@ class NewsKern:
         drin = sorted(self._umkreis.drin.values(), key=lambda o: o["km"]) if self._umkreis else []
         km = {o["name"]: o["km"] for o in drin}
         return {
-            "artikel": [{**{n: v for n, v in a.items() if n != "text"}, "id": k, "rechner": logik.rechner(a["url"]),
+            "artikel": [{**{n: v for n, v in a.items() if n not in ("text", "rubrik")}, "id": k, "rechner": logik.rechner(a["url"]),
                          "km": km.get(a["orte"][0]) if a["orte"] else None} for k, a in self.sichtbar()],
             "themen": [{n: t[n] for n in ("id", "name", "worte", "ausschliessen", "lokal", "allgemein")} for t in self.daten["themen"]],
             "kategorien": {k: v["name"] for k, v in logik.KATEGORIEN.items()},

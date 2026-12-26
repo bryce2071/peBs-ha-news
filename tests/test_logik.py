@@ -63,6 +63,15 @@ def test_kategorie_doppelte_adresse():
     assert k("Gemeinderat stimmt Haushalt zu", "", "Der Bürgermeister", "https://a.example/x", "") == "politik"
     assert k("BVB verliert", "", "Der Trainer der Mannschaft", "https://a.example/sport/x", "") == "sport"
     assert k("Etwas", "", "", "https://a.example/x", "") == "sonstiges"
+    # fremde Kurzmeldungen im Text überstimmen den Titel nicht
+    fremd = "Krippenspiel im Klinikum. Patienten im Krankenhaus. Grippe nimmt zu. Neue Kita eröffnet. Schule, Lehrer, Schüler. Ärzte und Pflege."
+    assert k("Spannend bis zum Schluss: Dynamo Dresden gegen Karlsruhe", "Führung kam ins Wackeln", fremd, "https://a.example/video/video-1.html", "") == "sport"
+    # der ausgeschriebene Titel in der Adresse ist keine Rubrik, ein Ordner schon
+    assert k("Winterlieder im Ratssaal", "", "", "https://a.example/kultur-events/item/musikschule-singt-im-alten-ratssaal", "") == "kultur"
+    assert k("Etwas", "", "", "https://a.example/etwas-mit-der-musikschule/a-1", "") == "sonstiges"
+    # ganze Wörter: Staufen ist kein Stau, „vereinbart“ kein Verein
+    assert k("Staufen vereinbart Weinanbau", "", "", "https://a.example/x", "") == "sonstiges"
+    assert k("Langer Stau", "", "", "https://a.example/x", "") == "verkehr"
     t = "Ein Kind hat in Rastatt einen Brand gelegt und sich danach selbst bei der Polizei gestellt, sagte ein Sprecher am Montag."
     assert logik.gleiche_meldung(logik.abdruck("Kind legt Brand", t), logik.abdruck("Feuerwehreinsatz", t + " Mehr dazu später."))
     assert not logik.gleiche_meldung(logik.abdruck("Unfall in Rastatt", "Ein Auto fuhr gegen einen Baum am Abend"), logik.abdruck("Brand in Rastatt", "Ein Haus brannte in der Nacht"))

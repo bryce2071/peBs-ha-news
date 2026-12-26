@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1822,7 +1822,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Farbige Kästen:</b> Jede Gruppe hat eine eigene Farbe, vom Balken oben bis zur Zeile „Ende …“ unten. Bei Tagen hat jeder Wochentag seine Farbe, bei Kategorien ist es die Farbe der Kategorie.",
       "<b>Quelle und Datum</b> stehen unter jedem Artikel. Ein Tipp auf die Quelle öffnet das Original.",
       "<b>Im Menü links</b> steht neben „News“ dieselbe Zahl neuer Artikel wie oben in der Karte. Ist alles gelesen, verschwindet sie.",
-      "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Das liegt manchmal daneben.",
+      "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Rubrik der Webseite und Titel zählen am meisten, dann der Vorspann, der Text nur begrenzt. Das liegt manchmal daneben.",
       "<b>„Alle gelesen“</b> oben gilt für alles, was du gerade ausgewählt hast, an einer Gruppe nur für diese Gruppe. Derselbe Knopf steht auch <b>unter jeder Gruppe</b> (ohne Gruppen unter der Liste), mit der Zahl der Artikel, die er markiert. Es lässt sich 10 Minuten lang rückgängig machen.",
       "<b>Merken</b> bewahrt einen Artikel dauerhaft auf, andere verschwinden nach der eingestellten Zahl von Tagen.",
       "<b>Dieselbe Meldung</b> auf mehreren Seiten steht nur einmal in der Liste, die anderen Seiten stehen unten im Artikel.",

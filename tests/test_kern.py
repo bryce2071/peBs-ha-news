@@ -107,6 +107,27 @@ def test_ganzer_ablauf(hass):
     asyncio.run(los())
 
 
+def test_kategorien_neu_beim_laden(hass):
+    async def los():
+        a = {"teaser": "", "url": "https://a.example/x", "quelle": "A", "bild": "", "datum": "2026-01-01T10:00:00+00:00", "dazu": "2026-01-01T10:00:00+00:00",
+             "text": [["p", "Das ist der Text und er ist auf Deutsch."]], "ganz": True, "gelesen": True, "gemerkt": True, "auch": [], "orte": [], "themen": []}
+        alt = {"artikel": {"1": {**a, "titel": "Dynamo Dresden gegen Karlsruhe", "kategorie": "gesundheit"},
+                           "2": {**a, "titel": "Etwas anderes", "kategorie": "kultur"}}}
+        kern = NewsKern(hass, ConfigEntry())
+        await kern._store.async_save(alt)
+        await kern.async_laden()
+        art = kern.daten["artikel"]
+        assert art["1"]["kategorie"] == "sport" and art["1"]["gelesen"]
+        assert art["2"]["kategorie"] == "kultur"  # nichts erkannt, Rubrik unbekannt: bleibt
+        art["1"]["kategorie"] = "kultur"
+        await kern.async_stop()
+        zweiter = NewsKern(hass, ConfigEntry())
+        await zweiter.async_laden()
+        assert zweiter.daten["artikel"]["1"]["kategorie"] == "kultur"  # nur einmal je Stand
+
+    asyncio.run(los())
+
+
 def test_fehleingaben(hass):
     async def los():
         kern = bauen(hass)

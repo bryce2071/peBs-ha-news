@@ -12,28 +12,39 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 BUCHSTABE = r"A-Za-zÀ-ÖØ-öø-ÿ0-9"
 WEG = re.compile(r"^(?:utm_|wt_|ocid$|cvid$|ei$|ref$|fbclid|gclid|mc_|at_|xtor|cmpid|source$)", re.I)
 
+# Bei Änderungen an KATEGORIEN oder kategorie() hochzählen: Gespeicherte Artikel werden dann beim Start neu eingeordnet
+KATEGORIEN_STAND = 1
+
+# „worte“ gelten als Wortanfang („unfall“ findet „Unfallflucht“), mit $ am Ende nur als ganzes Wort („stau$“ findet nicht „Staufen“)
 KATEGORIEN: dict[str, dict[str, Any]] = {
     "polizei": {"name": "Polizei & Feuerwehr", "url": ("blaulicht", "polizei", "kriminalitaet", "unfall", "/crime"), "worte": (
         "polizei", "polizist", "unfall", "verkehrsunfall", "feuerwehr", "brand ", "brandstift", "einbruch", "einbrecher", "festnahme", "festgenommen",
-        "zeugen gesucht", "staatsanwalt", "ermittl", "verletzt", "tatverdächtig", "diebstahl", "raub", "betrüger", "pol-", "messer", "leiche",
-        "kripo", "kriminalpolizei", "notarzt", "rettungsdienst", "alkoholfahrt", "trunkenheit", "mordkommission", "haftbefehl", "überfall")},
+        "zeugen gesucht", "staatsanwalt", "ermittl", "verletzt", "tatverdächtig", "diebstahl", "raub$", "raubüberfall", "räuber", "betrüger", "pol-", "messer", "leiche",
+        "kripo", "kriminalpolizei", "notarzt", "rettungsdienst", "alkoholfahrt", "trunkenheit", "mordkommission", "haftbefehl", "überfall", "landeskriminalamt", "lka$", "verdächtige",
+        "sprengstoff")},
     "sport": {"name": "Sport", "url": ("sport", "fussball", "fußball", "bundesliga", "handball"), "worte": (
         "sport", "bundesliga", "fußball", "trainer", "spieltag", "tabelle", "handball", "champions league", "dfb-pokal", "stürmer", "torwart",
         "mannschaft", "turnier", "oberliga", "kreisliga", "verbandsliga", "landesliga", "tennis", "volleyball", "transfer", "bvb", "halbzeit",
-        "anpfiff", "meisterschaft", "ringer", "galopprenn", "formel 1", "kader", "verein")},
+        "anpfiff", "meisterschaft", "ringer", "galopprenn", "formel 1", "kader$", "vereins$", "sportverein", "stadion", "2. liga", "zweite liga",
+        "3. liga", "dritte liga", "regionalliga", "unentschieden", "auswärtsspiel", "heimspiel", "testspiel", "hinrunde", "rückrunde", "elfmeter",
+        "aufstiegsrang", "tabellenführer", "fußballer", "olympi", "hockey", "ksc$", "fc$", "vfb$", "vfl$", "hsv$", "tsv$", "tsg hoffenheim",
+        "sc freiburg", "karlsruher sc", "dynamo dresden", "rb leipzig", "eintracht frankfurt", "eintracht braunschweig", "borussia", "schalke",
+        "hertha bsc", "werder bremen", "hannover 96", "fortuna düsseldorf", "arminia bielefeld", "darmstadt 98", "holstein kiel", "mainz 05",
+        "bayer leverkusen", "union berlin", "waldhof mannheim", "sv sandhausen")},
     "politik": {"name": "Politik", "url": ("politik", "wahl", "landtag", "kommunal"), "worte": (
         "gemeinderat", "kreistag", "stadtrat", "bürgermeister", "landrat", "landtag", "bundestag", "minister", "wahl", "partei", "cdu", "spd", "afd",
-        "grüne", "fdp", "fraktion", "koalition", "bundesregierung", "landesregierung", "haushalt", "abgeordnet", "kanzler", "eu-kommission",
+        "die grünen", "grünen-", "bündnis 90", "fdp", "fraktion", "koalition", "bundesregierung", "landesregierung", "haushalt", "abgeordnet", "kanzler", "eu-kommission",
         "gesetz", "bürgerentscheid", "opposition", "verfassungsschutz")},
     "verkehr": {"name": "Verkehr & Bauen", "url": ("verkehr", "mobilitaet", "/auto", "bahn"), "worte": (
-        "sperrung", "gesperrt", "baustelle", "umleitung", "autobahn", "bundesstraße", "stau", "bahnstrecke", "fahrplan", "deutsche bahn", "stadtbahn",
+        "sperrung", "gesperrt", "baustelle", "umleitung", "autobahn", "bundesstraße", "stau$", "staus$", "bahnstrecke", "fahrplan", "deutsche bahn", "stadtbahn",
         "rheintalbahn", "straßenbau", "radweg", "parkplätze", "tunnel", "neubaugebiet", "bauarbeiten", "ladesäule", "e-auto", "elektroauto", "wallbox")},
     "wirtschaft": {"name": "Wirtschaft", "url": ("wirtschaft", "finanzen", "boerse", "unternehmen"), "worte": (
         "unternehmen", "arbeitsplätze", "insolvenz", "umsatz", "stellenabbau", "firma", "konzern", "aktie", "werk ", "gewerbegebiet", "eröffnet",
         "einzelhandel", "mitarbeiter", "industrie", "handwerk", "investi", "filiale", "börse", "tarif", "arbeitsmarkt", "produktion")},
     "kultur": {"name": "Kultur & Freizeit", "url": ("kultur", "freizeit", "veranstaltung", "gastro", "ausflug"), "worte": (
         "konzert", "festspielhaus", "theater", "ausstellung", "museum", "festival", "weihnachtsmarkt", "fastnacht", "narren", "musikverein", "kino",
-        "restaurant", "michelin", "veranstaltung", "musical", "kunst", "bühne", "ausflug", "jubiläum", "kirche", "gastronomie", "wein")},
+        "restaurant", "michelin", "veranstaltung", "musical", "kunst", "bühne", "ausflug", "jubiläum", "kirche", "gastronomie", "wein$", "weinfest", "musik", "ballett",
+        "schlager", "sänger", "krippe", "weihnachtsmann", "kabarett")},
     "wetter": {"name": "Wetter & Natur", "url": ("wetter", "umwelt", "natur", "klima"), "worte": (
         "wetter", "unwetter", "sturm", "schnee", "glätte", "gewitter", "hochwasser", "temperaturen", "deutscher wetterdienst", "frost", "hitze", "regen",
         "wolf", "naturschutz", "forst", "nationalpark", "tierheim", "wildtier", "klima")},
@@ -42,7 +53,8 @@ KATEGORIEN: dict[str, dict[str, Any]] = {
         "kindergarten", "lehrer", "gymnasium", "universität", "hochschule", "apotheke", "studie")},
     "sonstiges": {"name": "Sonstiges", "url": (), "worte": ()},
 }
-_WORTE = {k: [(w, re.compile(rf"(?<![{BUCHSTABE}]){re.escape(w)}")) for w in v["worte"]] for k, v in KATEGORIEN.items()}
+_WORTE = {k: [re.compile(rf"(?<![{BUCHSTABE}]){re.escape(w.rstrip('$'))}" + (rf"(?![{BUCHSTABE}])" if w.endswith("$") else "")) for w in v["worte"]]
+          for k, v in KATEGORIEN.items()}
 
 
 def adresse(url: str) -> str:
@@ -243,14 +255,30 @@ def deutsch(titel: str, teaser: str, text: str) -> bool:
 # ------------------------------------------------------------------ Kategorie, Doppelte
 
 
+TEXT_PUNKTE = 3.0  # so viel zählt der Text höchstens – so viel wie ein Wort im Titel
+
+
+def _rubrik_im_pfad(url: str) -> str:
+    """Nur die Ordner der Adresse („/sport/fussball/“). Der ausgeschriebene Titel („…-musikschule-mit-…“) zählt nicht als Rubrik."""
+    ordner = urlsplit(url).path.casefold().split("/")[:-1]
+    return f"/{'/'.join(o for o in ordner if o.count('-') < 3)}/"
+
+
 def kategorie(titel: str, teaser: str, text: str, url: str, rubrik: str) -> str:
-    t, z, u = titel.casefold(), f"{teaser} {text[:2500]}".casefold(), f"{urlsplit(url).path} {rubrik}".casefold()
+    """Titel und Rubrik zählen am meisten, dann der Vorspann.
+
+    Der Text zählt nur begrenzt: Auf manchen Seiten stehen darin Kurzmeldungen zu ganz anderen Themen.
+    """
+    t, v, z = titel.casefold(), teaser.casefold(), text[:2500].casefold()
+    u = f"{_rubrik_im_pfad(url)} {rubrik}".casefold()
     punkte: dict[str, float] = {}
-    for k, v in KATEGORIEN.items():
-        p = 5.0 if any(x in u for x in v["url"]) else 0.0
-        for _, m in _WORTE[k]:
-            p += (3 if m.search(t) else 0) + min(2, len(m.findall(z))) * 0.8
-        punkte[k] = p
+    for k, angaben in KATEGORIEN.items():
+        p = 5.0 if any(x in u for x in angaben["url"]) else 0.0
+        unten = 0.0
+        for m in _WORTE[k]:
+            p += (3 if m.search(t) else 0) + (1.5 if m.search(v) else 0)
+            unten += min(2, len(m.findall(z))) * 0.8
+        punkte[k] = p + min(TEXT_PUNKTE, unten)
     beste = max(punkte, key=lambda k: punkte[k])
     return beste if punkte[beste] >= 2.4 else "sonstiges"
 

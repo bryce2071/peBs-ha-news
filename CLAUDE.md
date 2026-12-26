@@ -14,6 +14,7 @@
 
 - `lesen.py`: Feeds und Artikelseiten auswerten, Bezahlartikel erkennen. Bezahlschranken nie umgehen, auch wenn der Text in den Seitendaten steht.
 - `logik.py`: Orte (`Umkreis`), Wortregeln (`einordnen`), Kategorien, doppelte Meldungen, `oeffentlich` (keine Abrufe ins Heimnetz).
+- Kategorien: nach jeder Änderung an `KATEGORIEN` oder `kategorie()` `KATEGORIEN_STAND` hochzählen, dann ordnet `kern.py` gespeicherte Artikel beim Start neu ein.
 - `netz.py`: alle Abrufe. Eigene Kennung, `robots.txt`, Pausen je Anbieter; Weiterleitungen einzeln geprüft.
 - `kern.py`: Speicher, Suchlauf, Dienste. `geprueft` merkt sich je Adresse, warum sie nicht gezeigt wird, damit keine Seite zweimal geholt wird; nach Änderungen an Wörtern oder Umkreis werden „fremd“ und „gefiltert“ dort gelöscht.
 - Wortliste `themen`: `ausschliessen`, `lokal`, `allgemein`. Finden + allgemein = Suchthema mit eigenem Knopf, Finden + lokal = Bedingung für den Umkreis, Ausschließen = Filter im angekreuzten Bereich.
