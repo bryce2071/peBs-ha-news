@@ -20,6 +20,7 @@
 - Wortliste `themen`: `ausschliessen`, `lokal`, `allgemein`. Finden + allgemein = Suchthema mit eigenem Knopf, Finden + lokal = Bedingung für den Umkreis, Ausschließen = Filter im angekreuzten Bereich.
 - `PebsNewsMenue` in der Karte: Zahl am Menüpunkt `/pebs-news`. Hängt am Aufbau von `ha-sidebar` (`#sidebar-panel-<pfad>`, `.badge`) – nach Frontend-Umbauen prüfen.
 - Google News wird nicht genutzt (dessen `robots.txt` erlaubt es nicht).
+- Knöpfe, die Artikel nachladen (`mehr`, `gruppe-ganz`), rufen vor dem Zeichnen `_nachUnten(k)` auf: hält den Artikel über dem Knopf fest, sonst springt die Ansicht ans Ende der neuen Artikel.
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.
 
 ## Öffentliches Repo

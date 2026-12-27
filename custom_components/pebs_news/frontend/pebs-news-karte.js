@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.5.0";
+const VERSION = "1.5.1";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1820,6 +1820,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Oben</b> wählst du den Bereich: alles, der Umkreis oder eines deiner Suchwörter. Die Zahl daneben zählt die neuen Artikel, ebenso bei den Kategorien und an jeder Gruppe.",
       "<b>Sortieren und gruppieren:</b> nach Datum des Artikels oder neue zuerst, gruppiert nach Tag oder Kategorie. Dieses Gerät merkt sich deine Wahl.",
       "<b>Farbige Kästen:</b> Jede Gruppe hat eine eigene Farbe, vom Balken oben bis zur Zeile „Ende …“ unten. Bei Tagen hat jeder Wochentag seine Farbe, bei Kategorien ist es die Farbe der Kategorie.",
+      "<b>„Alle … zeigen“ und „weitere zeigen“</b> hängen die nächsten Artikel unten an. Die Ansicht bleibt stehen, du blätterst einfach weiter.",
       "<b>Quelle und Datum</b> stehen unter jedem Artikel. Ein Tipp auf die Quelle öffnet das Original.",
       "<b>Im Menü links</b> steht neben „News“ dieselbe Zahl neuer Artikel wie oben in der Karte. Ist alles gelesen, verschwindet sie.",
       "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Rubrik der Webseite und Titel zählen am meisten, dann der Vorspann, der Text nur begrenzt. Das liegt manchmal daneben.",
@@ -1851,6 +1852,13 @@ class PebsNewsKarte extends HTMLElement {
   _fertig(...felder) {
     for (const n of felder) { const f = this.shadowRoot.querySelector(`[data-feld="${n}"]`); if (f) f.dataset.start = f.value; }
     this.shadowRoot.activeElement?.blur?.();
+  }
+
+  /* „Weitere zeigen“: den Artikel über dem Knopf festhalten statt Knopf oder Fußzeile – die neuen Artikel wachsen dann nach unten */
+  _nachUnten(knopf) {
+    const p = PebsPosition.anbinden(this.shadowRoot), davor = knopf.closest(".mitte")?.previousElementSibling;
+    const eintrag = p?.halt && davor && p.eintrag(davor);
+    if (eintrag) p.halt.kette = [eintrag];
   }
 
   async _aufklappen(id) {
@@ -1904,7 +1912,7 @@ class PebsNewsKarte extends HTMLElement {
         try { localStorage.setItem(`${DOMAIN}_filter`, d.filter); } catch (_e) { /* ohne Speicher */ }
         this._wechseln({ _filter: d.filter });
         break;
-      case "mehr": this._anzahl += 30; this._render(); break;
+      case "mehr": this._nachUnten(k); this._anzahl += 30; this._render(); break;
       case "auf": this._aufklappen(d.artikel); break;
       case "aendern":
         speichern(async () => {
@@ -1925,7 +1933,7 @@ class PebsNewsKarte extends HTMLElement {
         speichern(async () => { await this._dienst("alle_gelesen", { artikel: ids }); });
         break;
       }
-      case "gruppe-ganz": this._ganzeGruppe.add(d.gruppe); this._render(); break;
+      case "gruppe-ganz": this._nachUnten(k); this._ganzeGruppe.add(d.gruppe); this._render(); break;
       case "rueck": speichern(() => this._dienst("alle_gelesen", { rueckgaengig: true }), { ok: "✓ Zurückgeholt" }); break;
       case "seite-aus": speichern(async () => { await this._dienst("quelle_aendern", { seite: d.seite, ausblenden: true }); }, { ok: "✓ Ausgeblendet" }); break;
       case "seite-an": speichern(() => this._dienst("quelle_aendern", { seite: d.seite, ausblenden: false })); break;
