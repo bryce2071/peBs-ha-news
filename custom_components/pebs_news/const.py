@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_news"
 NAME = "peBs News"
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_VERSION = 1
@@ -42,7 +42,7 @@ AGENT = f"Mozilla/5.0 (compatible; {KENNUNG}/{VERSION}; Home Assistant; +https:/
 
 MINUTEN = 60  # Vorgabe: so oft wird gesucht
 MINUTEN_MIN = 30
-TAGE = 7  # Vorgabe: so alt darf ein Artikel höchstens sein
+TAGE = 2  # Vorgabe: so alt darf ein Artikel höchstens sein
 RADIUS_KM = 12.0
 RADIUS_MAX = 60.0
 UMLAND_KM = 25.0  # Orte so weit außerhalb helfen, mehrdeutige Ortsnamen zu erkennen
@@ -53,6 +53,9 @@ SEITEN_JE_LAUF = 120
 GLEICHZEITIG = 5
 SEITE_MAX = 4_000_000  # Bytes
 ARTIKEL_MAX = 900
+GESEHEN_TAGE = 14  # so lange wird ein verschwundener Artikel wiedererkannt
+GESEHEN_MAX = 1500
+EREIGNIS_STUNDEN = 36  # so weit dürfen zwei Berichte über dasselbe auseinanderliegen
 QUELLEN_MAX = 40  # selbst gefundene Nachrichten-Feeds
 VERSUCHE = 3
 RUECKGAENGIG_MINUTEN = 10

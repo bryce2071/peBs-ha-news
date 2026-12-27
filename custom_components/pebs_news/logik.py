@@ -307,6 +307,50 @@ def gleiche_meldung(a: tuple[set[str], set[str]], b: tuple[set[str], set[str]], 
     return gemeinsam >= 4 and gemeinsam / len(a[0] | b[0]) >= 0.65
 
 
+# Wörter, die in vielen Titeln stehen und nichts darüber sagen, um welches Ereignis es geht
+_ALLERWELT = frozenset(
+    "polizei news zeugen gesucht sucht suche nach heute gestern aktuell video bilder nicht noch diese dieser dieses eine einen einem einer eines wegen beim "
+    "über unter zwischen gegen auch sind wird werden wurde wurden nennt bezeichnet fordert mann frau personen verletzt welt mehr sich dass sein seine ihre "
+    "deutschland bericht pressemitteilung polizeipräsidium jahr jahres nachrichten wieder kein keine doch mehrere mehreren jetzt liveticker".split())
+
+
+def ereignis(titel: str, teaser: str = "") -> tuple[frozenset[str], frozenset[str]]:
+    """Kennzeichnende Wörter ohne Endung: die des Titels und die von Titel und Vorspann."""
+
+    def worte_(s: str) -> frozenset[str]:
+        return frozenset(re.sub(r"(?:en|er|es|em|e|n|s)$", "", w) if len(w) > 5 else w for w in re.findall(r"[a-zäöüß0-9]+", s.casefold())
+                         if w not in _ALLERWELT and not w.isdigit() and (len(w) >= 4 or re.fullmatch(r"[a-z]\d+[a-z]?", w)))
+
+    return worte_(titel), worte_(f"{titel} {teaser}")
+
+
+def _treffer(x: frozenset[str], y: frozenset[str]) -> set[str]:
+    return {w for w in x if w in y or len(w) >= 6 and any(len(z) >= 6 and (z.startswith(w) or w.startswith(z)) for z in y)}
+
+
+def gleiches_ereignis(a: tuple[frozenset[str], frozenset[str]], b: tuple[frozenset[str], frozenset[str]], bekannt: frozenset[str] = frozenset()) -> bool:
+    """Zwei Seiten berichten mit eigenen Worten über dasselbe.
+
+    Mindestens drei Wörter stehen in beiden Titeln, zwei davon sind weder Ort noch Suchwort (``bekannt``), und der größte
+    Teil jedes Titels kommt beim anderen in Titel oder Vorspann vor.
+    """
+    beide = _treffer(a[0], b[0])
+    if len(beide) < 3 or len(beide - bekannt) < 2:
+        return False
+    return all(len(_treffer(x[0], y[1])) >= 0.6 * len(x[0]) for x, y in ((a, b), (b, a)))
+
+
+def wiederholung(titel_a: str, a: tuple[set[str], set[str]], titel_b: str, b: tuple[set[str], set[str]]) -> bool:
+    """Derselbe Artikel, später mit neuem Datum noch einmal veröffentlicht.
+
+    Der Titel allein genügt nicht: „Der Polizeibericht vom Wochenende“ heißt jede Woche so.
+    """
+    if not a[1] or not b[1]:
+        return False
+    anteil = len(a[1] & b[1]) / min(len(a[1]), len(b[1]))
+    return anteil >= 0.85 or anteil >= 0.3 and titel_a.casefold() == titel_b.casefold()
+
+
 def gesperrt_link(url: str) -> bool:
     """Schon an der Adresse als Bezahlartikel zu erkennen."""
     from .lesen import BEZAHL_LINK

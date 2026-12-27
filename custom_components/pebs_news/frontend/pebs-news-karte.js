@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.5.1";
+const VERSION = "1.6.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1763,7 +1763,7 @@ class PebsNewsKarte extends HTMLElement {
       <button type="button" class="knopf flach klein" data-aktion="aendern" data-artikel="${id}" data-was="gelesen" data-wert="0"><ha-icon icon="mdi:email-mark-as-unread"></ha-icon><span>Wieder neu</span></button>
       ${this._admin ? `<button type="button" class="knopf flach klein" data-aktion="seite-aus" data-seite="${esc(a.rechner)}"><ha-icon icon="mdi:eye-off-outline"></ha-icon><span>${esc(a.rechner)} ausblenden</span></button>` : ""}
       <button type="button" class="knopf flach klein" data-aktion="auf" data-artikel="${id}"><ha-icon icon="mdi:chevron-up"></ha-icon><span>Zuklappen</span></button></div>
-      ${a.auch.length ? `<p class="leise">Dieselbe Meldung bei: ${a.auch.map((x) => `<a href="${esc(web(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.quelle)}</a>`).join(", ")}</p>` : ""}</div>`;
+      ${a.auch.length ? `<p class="leise">Dieselbe Meldung bei: ${a.auch.map((x) => `<a href="${esc(web(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.quelle)}${x.titel && x.titel !== a.titel ? `: ${esc(x.titel)}` : ""}</a>`).join(" · ")}</p>` : ""}</div>`;
   }
 
   // ------------------------------------------------------------ Einstellungen
@@ -1804,8 +1804,8 @@ class PebsNewsKarte extends HTMLElement {
       ${hand.map(quelle).join("")}<div class="reihe" data-form>${feld("link", "", "Webseite, z. B. ka-news.de", `type="url" aria-label="Webseite hinzufügen"`)}<button type="button" class="knopf klein" data-haupt data-aktion="quelle-neu">Hinzufügen</button></div>
       ${gefunden.length ? `<details ${offen("gefunden")}><summary>${zahl(gefunden.length)} selbst gefundene ${gefunden.length === 1 ? "Quelle" : "Quellen"}</summary>${gefunden.map(quelle).join("")}</details>` : ""}
       ${d.aus.length ? `<h4>Ausgeblendete Seiten</h4>${d.aus.map((s) => `<div class="eintrag"><span><b>${esc(s)}</b></span><button type="button" class="knopf flach klein" data-aktion="seite-an" data-seite="${esc(s)}">Wieder zeigen</button></div>`).join("")}` : ""}
-      <details ${offen("ausgelassen")}><summary>Was nicht gezeigt wird</summary><ul><li>${zahl(a.bezahl)} Bezahlartikel${a.bezahl_bei.length ? `: ${a.bezahl_bei.map(([s, n]) => `${esc(s)} (${zahl(n)})`).join(", ")}` : ""}</li><li>${zahl(a.kurz)} ohne ganzen lesbaren Text (z. B. nur ein Video)</li><li>${zahl(a.gesperrt)} nicht abrufbar oder von der Seite nicht erlaubt</li><li>${zahl(a.fremd)} passten weder zum Umkreis noch zu einem Suchwort</li><li>${zahl(a.sprache)} nicht auf Deutsch</li><li>${zahl(a.gefiltert)} durch deine Wörter ausgeschlossen</li></ul></details></section>`;
-    const mehr = `<section><h3><ha-icon icon="mdi:tune"></ha-icon> Suche</h3><div class="kasten" data-form><label>Neu suchen alle … Minuten (mindestens 30)${feld("minuten", e.minuten, "60", `type="number" min="30" max="1440"`)}</label><label>Artikel behalten … Tage (1 bis 30)${feld("tage", e.tage, "7", `type="number" min="1" max="30"`)}</label>
+      <details ${offen("ausgelassen")}><summary>Was nicht gezeigt wird</summary><ul><li>${zahl(a.bezahl)} Bezahlartikel${a.bezahl_bei.length ? `: ${a.bezahl_bei.map(([s, n]) => `${esc(s)} (${zahl(n)})`).join(", ")}` : ""}</li><li>${zahl(a.kurz)} ohne ganzen lesbaren Text (z. B. nur ein Video)</li><li>${zahl(a.gesperrt)} nicht abrufbar oder von der Seite nicht erlaubt</li><li>${zahl(a.fremd)} passten weder zum Umkreis noch zu einem Suchwort</li><li>${zahl(a.sprache)} nicht auf Deutsch</li><li>${zahl(a.gefiltert)} durch deine Wörter ausgeschlossen</li><li>${zahl(a.doppelt || 0)} doppelt, stehen beim schon vorhandenen Artikel</li></ul></details></section>`;
+    const mehr = `<section><h3><ha-icon icon="mdi:tune"></ha-icon> Suche</h3><div class="kasten" data-form><label>Neu suchen alle … Minuten (mindestens 30)${feld("minuten", e.minuten, "60", `type="number" min="30" max="1440"`)}</label><label>Artikel höchstens … Tage alt (1 bis 30)${feld("tage", e.tage, "2", `type="number" min="1" max="30"`)}</label>
       <button type="button" class="knopf klein" data-haupt data-aktion="suche-speichern">Speichern</button></div>
       <label class="haken"><input type="checkbox" data-sofort="kurze"${e.kurze ? " checked" : ""}> Auch Artikel zeigen, von denen hier nur ein Auszug lesbar ist</label></section>`;
     return themen + umkreis + kat + quellen + mehr;
@@ -1826,7 +1826,9 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Rubrik der Webseite und Titel zählen am meisten, dann der Vorspann, der Text nur begrenzt. Das liegt manchmal daneben.",
       "<b>„Alle gelesen“</b> oben gilt für alles, was du gerade ausgewählt hast, an einer Gruppe nur für diese Gruppe. Derselbe Knopf steht auch <b>unter jeder Gruppe</b> (ohne Gruppen unter der Liste), mit der Zahl der Artikel, die er markiert. Es lässt sich 10 Minuten lang rückgängig machen.",
       "<b>Merken</b> bewahrt einen Artikel dauerhaft auf, andere verschwinden nach der eingestellten Zahl von Tagen.",
-      "<b>Dieselbe Meldung</b> auf mehreren Seiten steht nur einmal in der Liste, die anderen Seiten stehen unten im Artikel.",
+      "<b>Nur Aktuelles:</b> Gezeigt werden Artikel, die höchstens 2 Tage alt sind. Die Zahl der Tage änderst du hinter dem Zahnrad unter „Suche“.",
+      "<b>Dieselbe Meldung</b> auf mehreren Seiten steht nur einmal in der Liste, die anderen Seiten stehen unten im Artikel. Das gilt auch, wenn eine andere Seite mit eigenen Worten über dasselbe Ereignis schreibt. Hast du die Meldung schon gelesen, kommt sie nicht noch einmal als neu.",
+      "<b>Alte Artikel mit neuem Datum:</b> Manche Seiten veröffentlichen denselben Artikel Tage später noch einmal. Er wird 14 Tage lang wiedererkannt und nicht erneut gezeigt.",
     ]) : "") + teil("suche", "mdi:magnify", "So funktioniert’s: Wörter und Umkreis", [
       "<b>Finden</b> bei „News allgemein“ sucht überall nach dem Wort und bekommt oben einen eigenen Knopf. Das Wort muss im Titel oder Vorspann stehen oder mindestens zweimal im Text. „E-Autos“ findet auch „E-Auto“, aber nicht „Elektroauto“: solche Wörter mit Komma dazuschreiben.",
       "<b>Ausschließen</b> lässt Artikel weg, in denen eines der Wörter irgendwo vorkommt, auch mitten im Wort: „Unfall“ trifft „Verkehrsunfall“. Wörter unter fünf Buchstaben zählen nur als ganzes Wort.",

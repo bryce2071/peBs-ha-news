@@ -92,3 +92,17 @@ def test_nur_deutsch():
     assert not d("EV Battery Recycling", "", "Europe expands the capacity for used batteries and the industry is growing with new plants in Karlsruhe. " * 4)
     assert not d("Vente appartement 3 pièces", "à Bischheim", "Appartement dans une résidence avec balcon")
     assert d("Unfall Sinzheim", "", "") and d("BVB-Sieg", "Tore: Beier, Guirassy", "")
+
+
+def test_gleiches_ereignis_und_wiederholung():
+    e, g = logik.ereignis, logik.gleiches_ereignis
+    orte = e("Sinzheim Rastatt Baden-Baden")[0]
+    a = e("Rastatt: Weihnachtsbaum löst Unfall auf L99b aus", "Ein Baum fiel vom Anhänger.")
+    assert g(a, e("Weihnachtsbaum fliegt von Anhänger: Unfall auf der L99b bei Rastatt", "Der Baum löste sich."), orte)
+    assert not g(a, e("Unfall in Rastatt: Radfahrer gestürzt", "Auf der L99b"), orte)
+    # Ort und Suchwort allein belegen nichts
+    assert not g(e("Baden-Baden: Rastatt plant Konzert"), e("Baden-Baden und Rastatt streiten"), orte)
+    text = " ".join(f"wort{i}" for i in range(80))
+    x, y = logik.abdruck("Bericht vom Wochenende", text), logik.abdruck("Bericht vom Wochenende", " ".join(f"neu{i}" for i in range(80)))
+    assert logik.wiederholung("Bericht vom Wochenende", x, "Anderer Titel", x)
+    assert not logik.wiederholung("Bericht vom Wochenende", x, "Bericht vom Wochenende", y)

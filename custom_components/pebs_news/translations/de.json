@@ -72,7 +72,7 @@
         },
         "tage": {
           "name": "Tage",
-          "description": "So lange bleiben Artikel."
+          "description": "So alt darf ein Artikel höchstens sein."
         },
         "kurze": {
           "name": "Auch Auszüge",

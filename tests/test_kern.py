@@ -1,7 +1,8 @@
 import asyncio
+from datetime import timedelta
 import json
 
-from conftest import ConfigEntry, ServiceValidationError
+from conftest import JETZT, ConfigEntry, ServiceValidationError
 import pytest
 
 from custom_components.pebs_news import netz as netz_modul
@@ -146,5 +147,65 @@ def test_suche_faellt_aus(hass):
         hass.netz.orte = "kaputt"
         await kern.async_suchen()
         assert "Orte im Umkreis" in kern.ansicht["lokal"]["fehler"]
+
+    asyncio.run(los())
+
+
+def _gespeichert(titel, tage, nr, gelesen=False, text=None):
+    d = (JETZT - timedelta(days=tage)).isoformat(timespec="seconds")
+    return {"titel": titel, "teaser": "", "url": f"https://a{nr}.example/x", "quelle": f"Blatt {nr}", "bild": "", "datum": d, "dazu": d, "kategorie": "sonstiges", "rubrik": "",
+            "text": [["p", text or f"Das ist der {nr}. Text und er ist auf Deutsch. {SATZ}"]], "ganz": True, "gelesen": gelesen, "gemerkt": False, "auch": [], "orte": ["Sinzheim"], "themen": []}
+
+
+def test_altes_kommt_nicht_wieder(hass):
+    async def los():
+        kern = bauen(hass)
+        await kern.async_laden()
+        await kern.async_suchen()
+        k, a = next(iter(kern.daten["artikel"].items()))
+        a["gelesen"] = True
+        a["datum"] = (JETZT - timedelta(days=3)).isoformat(timespec="seconds")
+        kern._aufraeumen()
+        assert not kern.daten["artikel"] and k in kern.daten["gesehen"]
+        # dieselbe Adresse, und derselbe Artikel unter neuer Adresse mit neuem Datum
+        hass.netz.suche["Sinzheim"].append(("Fest", "https://acht.example/neu", "x"))
+        hass.netz.seiten["https://acht.example/neu"] = hass.netz.seiten["https://eins.example/fest"]
+        assert await kern.async_suchen() == {"neu": 0}
+        assert kern.daten["geprueft"][k][0] == "gesehen"
+        json.dumps(kern.daten)
+
+    asyncio.run(los())
+
+
+def test_gelesen_uebersteht_neue_regeln(hass):
+    async def los():
+        kern = bauen(hass)
+        await kern.async_laden()
+        await kern.async_suchen()
+        await kern.async_dienst("alle_gelesen", {})
+        f = (await kern.async_dienst("thema_anlegen", {"worte": "feiern", "ausschliessen": True, "lokal": True, "allgemein": False}))["thema"]
+        await ruhe(kern)
+        assert kern.ansicht["artikel"] == []
+        await kern.async_dienst("thema_entfernen", {"thema": f})
+        await ruhe(kern)
+        assert [x["gelesen"] for x in kern.ansicht["artikel"]] == [True]
+
+    asyncio.run(los())
+
+
+def test_bestand_zusammenlegen(hass):
+    async def los():
+        kern = NewsKern(hass, ConfigEntry())
+        await kern._store.async_save({"einstellungen": {"tage": 7}, "artikel": {
+            "1": _gespeichert("Weihnachtsbaum löst Unfall auf L99b aus", 1, 1, gelesen=True),
+            "2": _gespeichert("Fliegender Weihnachtsbaum verursacht Unfall auf L99b", 0.8, 2),
+            "3": _gespeichert("Sieben Heilbäder im Land", 5, 3, gelesen=True, text="Moor und Quellen sind im ganzen Land bekannt. " + SATZ),
+            "4": _gespeichert("Sieben Heilbäder im Land", 0.5, 4, text="Moor und Quellen sind im ganzen Land bekannt. " + SATZ)}})
+        await kern.async_laden()
+        assert {k: a["gelesen"] for k, a in kern.daten["artikel"].items()} == {"1": True, "3": True}
+        assert kern.ansicht["ausgelassen"]["doppelt"] == 2
+        assert kern.artikel("1")["auch"][0]["titel"].startswith("Fliegender")
+        await kern.async_dienst("einstellungen", {"tage": 2})
+        assert set(kern.daten["artikel"]) == {"1"} and set(kern.daten["gesehen"]) == {"3"}
 
     asyncio.run(los())

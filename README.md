@@ -14,7 +14,8 @@ Nachrichten in Home Assistant, die wirklich interessieren: zu eigenen Suchwörte
 - **Zahl im Menü:** neue Artikel stehen auch links in der Seitenleiste, wenn das Dashboard unter `/pebs-news` liegt
 - **Sortieren** nach Datum oder neue oben, **gruppieren** nach Tag oder Kategorie, suchen, merken
 - **Nur deutschsprachige Artikel**, auch wenn der Umkreis über die Grenze reicht
-- **Doppelte Meldungen** erscheinen nur einmal, die anderen Seiten stehen im Artikel
+- **Doppelte Meldungen** erscheinen nur einmal, auch wenn Seiten mit eigenen Worten über dasselbe Ereignis schreiben; die anderen Seiten stehen im Artikel
+- **Nur Aktuelles:** Artikel sind höchstens 2 Tage alt (einstellbar, 1 bis 30). Wird ein alter Artikel mit neuem Datum noch einmal veröffentlicht, erscheint er nicht wieder
 
 ## Einrichten
 

@@ -19,6 +19,9 @@ from homeassistant.util import dt as dt_util
 from . import lesen, logik
 from .const import (
     ARTIKEL_MAX,
+    EREIGNIS_STUNDEN,
+    GESEHEN_MAX,
+    GESEHEN_TAGE,
     GLEICHZEITIG,
     MINUTEN,
     MINUTEN_MIN,
@@ -39,12 +42,13 @@ from .netz import Netz, NetzFehler
 
 _LOGGER = logging.getLogger(__name__)
 
-GRUENDE = ("bezahl", "kurz", "gesperrt", "fremd", "gefiltert", "sprache", "alt")
+GRUENDE = ("bezahl", "kurz", "gesperrt", "fremd", "gefiltert", "sprache", "alt", "doppelt")
+DOPPELTE_STAND = 1  # hochzählen, wenn gespeicherte Artikel neu auf Doppelte geprüft werden sollen
 
 
 def _vorgabe() -> dict[str, Any]:
     return {"artikel": {}, "geprueft": {}, "themen": [], "quellen": [], "aus": [], "zeiger": 0, "am": "", "fehler": "",
-            "kategorien_stand": logik.KATEGORIEN_STAND,
+            "kategorien_stand": logik.KATEGORIEN_STAND, "doppelte_stand": DOPPELTE_STAND, "gesehen": {}, "lesestand": {},
             "lokal": {"an": True, "lat": None, "lon": None, "name": "", "radius": RADIUS_KM, "orte": None, "orte_am": "",
                       "orte_fuer": "", "fehler": ""},
             "einstellungen": {"minuten": MINUTEN, "tage": TAGE, "kurze": False, "ohne_kategorien": []}}
@@ -105,6 +109,25 @@ class NewsKern:
                 neu["kategorien_stand"] = logik.KATEGORIEN_STAND
                 self._store.async_delay_save(lambda: self.daten, 30)
         self._umkreis_bauen()
+        if isinstance(daten, dict) and daten.get("doppelte_stand") != DOPPELTE_STAND:
+            await self.hass.async_add_executor_job(self._doppelte_zusammenlegen)
+            self.daten["doppelte_stand"] = DOPPELTE_STAND
+            self._store.async_delay_save(lambda: self.daten, 30)
+
+    def _doppelte_zusammenlegen(self) -> None:
+        """Gespeicherte Artikel nach geänderten Regeln vergleichen; der älteste bleibt."""
+        alle = sorted(self.daten["artikel"].items(), key=lambda x: x[1]["datum"])
+        self.daten["artikel"] = {}
+        for k, a in alle:
+            datum = lesen.zeitpunkt(a["datum"])
+            b = self._zwilling(k, a, datum) if datum and not a["gemerkt"] else None
+            if b is None:
+                self.daten["artikel"][k] = a
+                continue
+            b["gelesen"] = b["gelesen"] or a["gelesen"]
+            for x in ({"quelle": a["quelle"], "url": a["url"], "titel": a["titel"]}, *a["auch"]):
+                self._auch(b, x)
+            self._pruefung(k, "doppelt", logik.rechner(a["url"]))
 
     def _kategorien_neu(self) -> None:
         """Vorhandene Artikel nach geänderten Regeln einordnen."""
@@ -194,7 +217,9 @@ class NewsKern:
             return [(k, g) for k, a in list(self.daten["artikel"].items()) if (g := self._zuordnen(a)) and not a["gemerkt"]]
 
         for k, grund in await self.hass.async_add_executor_job(rechnen):
-            self.daten["artikel"].pop(k, None)
+            a = self.daten["artikel"].pop(k, None)
+            if a and a["gelesen"]:  # passt er nach der nächsten Änderung wieder, ist er nicht wieder neu
+                self.daten["lesestand"][k] = dt_util.utcnow().isoformat(timespec="seconds")
             self._abdruecke.pop(k, None)
             self._pruefung(k, grund)
         self._speichern()
@@ -353,26 +378,55 @@ class NewsKern:
         a["kategorie"] = _kategorie(a, a["rubrik"])
         self._quellen_lernen(rechner, s["feeds"], a["quelle"])
         if zwilling := self._zwilling(k, a, datum):
-            if a["url"] != zwilling["url"] and all(x["url"] != a["url"] for x in zwilling["auch"]):
-                zwilling["auch"].append({"quelle": a["quelle"], "url": a["url"]})
+            self._auch(zwilling, {"quelle": a["quelle"], "url": a["url"], "titel": a["titel"]})
             self._pruefung(k, "doppelt", rechner)
             return 0
+        if self._schon_gesehen(k, a, datum):
+            self._pruefung(k, "gesehen", rechner)
+            return 0
+        a["gelesen"] = k in self.daten["lesestand"]
         self.daten["artikel"][k] = a
         return 1
 
+    @staticmethod
+    def _auch(a: dict[str, Any], x: dict[str, Any]) -> None:
+        """Weitere Seite mit derselben Meldung am Artikel vermerken."""
+        if x["url"] != a["url"] and all(y["url"] != x["url"] for y in a["auch"]):
+            a["auch"].append(x)
+
     def _abdruck(self, k: str, a: dict[str, Any]) -> Any:
+        """Woran eine Meldung wiederzuerkennen ist: Titel und Textanfang, dazu die Wörter für „dasselbe Ereignis“."""
         if k not in self._abdruecke:
-            self._abdruecke[k] = logik.abdruck(a["titel"], " ".join(t for art, t in a["text"] if art != "h")[:2500])
+            text = a["anfang"] if "anfang" in a else " ".join(t for art, t in a["text"] if art != "h")[:2500]
+            self._abdruecke[k] = (logik.abdruck(a["titel"], text), logik.ereignis(a["titel"], a["teaser"]))
         return self._abdruecke[k]
 
-    def _zwilling(self, k: str, a: dict[str, Any], datum: datetime) -> dict[str, Any] | None:
-        neu = logik.abdruck(a["titel"], " ".join(t for art, t in a["text"] if art != "h")[:2500])
-        for k2, b in self.daten["artikel"].items():
+    def _bekannt(self) -> frozenset[str]:
+        """Orte und Suchwörter: Sie stehen in vielen Titeln und belegen nicht, dass es um dasselbe geht."""
+        namen = [*(self._umkreis.drin if self._umkreis else ()), *(w for t in self._suchthemen() for w in t["worte"])]
+        return logik.ereignis(" ".join(namen))[0]
+
+    def _suche_gleichen(self, k: str, a: dict[str, Any], datum: datetime, bestand: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        text, worte = self._abdruck(k, a)
+        bekannt = self._bekannt()
+        for k2, b in bestand.items():
             d = lesen.zeitpunkt(b["datum"])
-            if d and abs(d - datum) <= timedelta(days=2) and logik.gleiche_meldung(neu, self._abdruck(k2, b), logik.rechner(a["url"]) == logik.rechner(b["url"])):
+            if k2 == k or not d:
+                continue
+            text_b, worte_b = self._abdruck(k2, b)
+            abstand = abs(d - datum)
+            if (abstand <= timedelta(days=2) and logik.gleiche_meldung(text, text_b, logik.rechner(a["url"]) == logik.rechner(b["url"]))
+                    or abstand <= timedelta(hours=EREIGNIS_STUNDEN) and logik.gleiches_ereignis(worte, worte_b, bekannt)
+                    or logik.wiederholung(a["titel"], text, b["titel"], text_b)):
                 return b
-        self._abdruecke[k] = neu
         return None
+
+    def _zwilling(self, k: str, a: dict[str, Any], datum: datetime) -> dict[str, Any] | None:
+        return self._suche_gleichen(k, a, datum, self.daten["artikel"])
+
+    def _schon_gesehen(self, k: str, a: dict[str, Any], datum: datetime) -> bool:
+        """War die Meldung schon da und ist inzwischen als zu alt verschwunden?"""
+        return self._suche_gleichen(k, a, datum, self.daten["gesehen"]) is not None
 
     def _quellen_lernen(self, rechner: str, feeds: list[str], name: str) -> None:
         """Feeds der Seiten, die passende freie Artikel hatten, künftig direkt mitlesen."""
@@ -393,8 +447,19 @@ class NewsKern:
             weg = sorted((k for k, a in artikel.items() if not a["gemerkt"]), key=lambda k: artikel[k]["datum"])[:len(artikel) - ARTIKEL_MAX]
             for k in weg:
                 artikel.pop(k)
+        am = jetzt.isoformat(timespec="seconds")
+        gesehen = self.daten["gesehen"]
+        for k, a in self.daten["artikel"].items():
+            if k not in artikel:  # merken, sonst käme er mit neuem Datum als neuer Artikel wieder
+                gesehen[k] = {"titel": a["titel"], "teaser": a["teaser"][:200], "url": a["url"], "datum": a["datum"], "am": am,
+                              "anfang": " ".join(t for art, t in a["text"] if art != "h")[:600]}
+                self._abdruecke.pop(k, None)
+                self._pruefung(k, "gesehen", logik.rechner(a["url"]))
+        vergessen = (jetzt - timedelta(days=GESEHEN_TAGE)).isoformat()
+        self.daten["gesehen"] = dict([(k, g) for k, g in gesehen.items() if g["am"] >= vergessen][-GESEHEN_MAX:])
+        self.daten["lesestand"] = {k: z for k, z in self.daten["lesestand"].items() if z >= vergessen}
         self.daten["artikel"] = artikel
-        self._abdruecke = {k: v for k, v in self._abdruecke.items() if k in artikel}
+        self._abdruecke = {k: v for k, v in self._abdruecke.items() if k in artikel or k in self.daten["gesehen"]}
         alt = (jetzt - timedelta(days=max(21, self.daten["einstellungen"]["tage"] + 7))).isoformat()
         self.daten["geprueft"] = {k: v for k, v in self.daten["geprueft"].items() if v[1] >= alt}
 

@@ -72,7 +72,7 @@
         },
         "tage": {
           "name": "Days",
-          "description": "How long articles are kept."
+          "description": "Maximum age of an article."
         },
         "kurze": {
           "name": "Excerpts too",
