@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -826,6 +826,16 @@ PebsAktualisieren.STIL = `
     .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
   }
 `;
+
+// ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
+// Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
+// zeit: ISO-Text, Millisekunden oder leer (dann „noch nie“). Reiner Text ohne HTML.
+const pebsStand = (zeit) => {
+  const d = new Date(typeof zeit === "string" ? zeit.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : zeit || NaN);
+  if (Number.isNaN(d.getTime())) return "Zuletzt aktualisiert: noch nie";
+  const z = (n) => String(n).padStart(2, "0");
+  return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+};
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
@@ -1634,7 +1644,7 @@ class PebsNewsKarte extends HTMLElement {
   _stand() {
     const d = this._d, l = d.laeuft;
     const p = l && l.von ? Math.round((l.fertig / l.von) * 100) : 0;
-    return `<p class="leise stand">${l ? (l.schritt === "suche" ? "Sucht nach neuen Artikeln …" : `Liest Artikel: ${zahl(l.fertig)} von ${zahl(l.von)}`) : `Letzte Suche: ${zeitpunkt(d.am)}`}</p>
+    return `<p class="leise stand">${l ? (l.schritt === "suche" ? "Sucht nach neuen Artikeln …" : `Liest Artikel: ${zahl(l.fertig)} von ${zahl(l.von)}`) : pebsStand(d.am)}</p>
       ${l?.von ? `<div class="fortschritt" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><span style="width:${p}%"></span></div>` : ""}
       ${d.fehler && !l ? this._hinweis("fehler", "mdi:alert-circle-outline", esc(d.fehler)) : ""}
       ${d.lokal.an && d.lokal.fehler ? this._hinweis("fehler", "mdi:map-marker-alert-outline", `<b>Umkreis:</b> ${esc(d.lokal.fehler)}`) : ""}`;
@@ -1816,6 +1826,7 @@ class PebsNewsKarte extends HTMLElement {
   _erklaerungen() {
     const teil = (id, icon, titel, punkte) => `<details class="erkl" data-offen="e-${id}"${this._offen.has(`e-${id}`) ? " open" : ""}><summary><ha-icon icon="${icon}"></ha-icon>${titel}</summary><ul>${punkte.map((p) => `<li>${p}</li>`).join("")}</ul></details>`;
     return (this._tab === "liste" ? teil("lesen", "mdi:help-circle-outline", "So funktioniert’s: Lesen", [
+      "<b>Zuletzt aktualisiert (neu in 1.7):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Artikel antippen</b> klappt den ganzen Text auf und markiert ihn als gelesen. Neue sind farbig und tragen „NEU“. Der Lesestand gilt für alle, die das Dashboard nutzen.",
       "<b>Oben</b> wählst du den Bereich: alles, der Umkreis oder eines deiner Suchwörter. Die Zahl daneben zählt die neuen Artikel, ebenso bei den Kategorien und an jeder Gruppe.",
       "<b>Sortieren und gruppieren:</b> nach Datum des Artikels oder neue zuerst, gruppiert nach Tag oder Kategorie. Dieses Gerät merkt sich deine Wahl.",
