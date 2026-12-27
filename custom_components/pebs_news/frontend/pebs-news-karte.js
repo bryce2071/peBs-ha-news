@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.7.1";
+const VERSION = "1.7.2";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1850,7 +1850,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Lokalnews und News allgemein</b> werden getrennt gefiltert. Ist ein Wort nur bei „News allgemein“ ausgeschlossen, bleiben örtliche Artikel damit sichtbar.",
       "<b>Finden bei „Lokalnews“</b> schränkt ein: Aus dem Umkreis kommen dann nur noch Artikel mit einem dieser Wörter. Ohne solchen Eintrag kommen alle.",
       "<b>Der Umkreis</b> ist davon unabhängig: Er zeigt alles, worin es um einen Ort in diesem Abstand vom Mittelpunkt geht. Der Abstand gilt bis zur Ortsmitte.",
-      "<b>Mehrdeutige Orte</b> wie Bühl oder Steinbach zählen nur, wenn im Artikel noch ein anderer Ort der Gegend vorkommt.",
+      "<b>Mehrdeutige Orte</b> wie Neustadt oder Steinbach zählen nur, wenn im Artikel noch ein anderer Ort der Gegend vorkommt.",
       "<b>Nur Deutsch:</b> Artikel in anderen Sprachen werden weggelassen, zum Beispiel französische aus dem Elsass. Deutsche Artikel über Orte dort bleiben.",
       "<b>Bezahlartikel</b> werden erkannt und weggelassen. Rutscht einer durch, kannst du die Seite im Artikel ausblenden.",
       "<b>Nicht alles im Internet</b> ist auffindbar: Gezeigt wird, was die Nachrichtensuche kennt und was deine Quellen melden. Fehlt eine Seite, trag sie unter „Quellen“ ein.",

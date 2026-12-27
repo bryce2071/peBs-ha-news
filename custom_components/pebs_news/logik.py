@@ -98,7 +98,7 @@ def entfernung(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def _ortsmuster(namen: list[str]) -> re.Pattern[str] | None:
-    """Alle Namen auf einmal, längste zuerst („Baden-Baden“ vor „Baden“), auch „Rastatter“ und „Rastatts“."""
+    """Alle Namen auf einmal, längste zuerst („Frankfurt am Main“ vor „Frankfurt“), auch „Frankfurter“ und „Frankfurts“."""
     if not namen:
         return None
     teile = [re.escape(n) + (r"(?:er(?:innen|in|n|s)?|s)?" if len(n) >= 4 else "") for n in sorted(set(namen), key=len, reverse=True)]
@@ -108,7 +108,7 @@ def _ortsmuster(namen: list[str]) -> re.Pattern[str] | None:
 class Umkreis:
     """Findet im Text die Orte im Umkreis.
 
-    Viele Ortsnamen gibt es mehrfach (Steinbach, Bühl). Sie zählen nur, wenn im Artikel noch ein anderer Ort der Gegend
+    Viele Ortsnamen gibt es mehrfach (Steinbach, Neustadt). Sie zählen nur, wenn im Artikel noch ein anderer Ort der Gegend
     oder der Landkreis vorkommt. ``orte``: {name, art, km, einwohner}; km bis zum Mittelpunkt.
     """
 
@@ -123,7 +123,7 @@ class Umkreis:
                 umland.add(o["name"])
                 if o["art"] == "town":
                     self._staedtchen.add(o["name"])
-        # Kreis „Landkreis Rastatt“: der Zusatz macht den Unterschied zum Ort
+        # Kreis „Landkreis Rosenheim“: der Zusatz macht den Unterschied zum Ort
         self.kreise = [n for k in kreise if (n := k.strip())]
         kurz = [f"{v} {re.sub(r'^(?:Landkreis|Kreis|Stadtkreis) ', '', k)}" for k in self.kreise if k.startswith(("Landkreis", "Kreis"))
                 for v in ("Landkreis", "Kreis")]

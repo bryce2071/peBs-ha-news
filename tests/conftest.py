@@ -140,7 +140,7 @@ def rss(eintraege):
 @pytest.fixture
 def hass():
     Store.ablage = {}
-    h = SimpleNamespace(netz=Internet(), config=SimpleNamespace(latitude=48.762, longitude=8.167))
+    h = SimpleNamespace(netz=Internet(), config=SimpleNamespace(latitude=48.5, longitude=9.5))
 
     async def async_add_executor_job(funktion, *a):
         return funktion(*a)

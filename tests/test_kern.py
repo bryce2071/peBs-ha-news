@@ -24,23 +24,23 @@ def ohne_pausen(monkeypatch):
 def bauen(hass):
     n = hass.netz
     n.orte = json.dumps({"elements": [
-        {"type": "node", "lat": 48.762, "lon": 8.168, "tags": {"name": "Sinzheim", "place": "village"}},
-        {"type": "node", "lat": 48.762, "lon": 8.24, "tags": {"name": "Baden-Baden", "place": "town", "population": "55000"}},
-        {"type": "relation", "tags": {"name": "Sinzheim", "admin_level": "8"}},
-        {"type": "relation", "tags": {"name": "Landkreis Rastatt", "admin_level": "6"}},
+        {"type": "node", "lat": 48.5, "lon": 9.501, "tags": {"name": "Musterdorf", "place": "village"}},
+        {"type": "node", "lat": 48.5, "lon": 9.572, "tags": {"name": "Musterbrunn", "place": "town", "population": "55000"}},
+        {"type": "relation", "tags": {"name": "Musterdorf", "admin_level": "8"}},
+        {"type": "relation", "tags": {"name": "Landkreis Musterfeld", "admin_level": "6"}},
         {"type": "relation", "tags": {"name": "Baden-Württemberg", "admin_level": "4"}}]})
-    n.suche = {"Sinzheim": [("Kopie", "https://sieben.example/kopie", "x"), ("Fest", "https://eins.example/fest", "x"), ("Abo", "https://zwei.example/abo", "x"), ("Fremd", "https://drei.example/fremd", "x"),
+    n.suche = {"Musterdorf": [("Kopie", "https://sieben.example/kopie", "x"), ("Fest", "https://eins.example/fest", "x"), ("Abo", "https://zwei.example/abo", "x"), ("Fremd", "https://drei.example/fremd", "x"),
                             ("Umleitung", "https://vier.example/um", "x"), ("Weg", "https://fuenf.example/weg", "x"), ("Verboten", "https://sechs.example/v", "x")],
                "BVB": [("BVB siegt", "https://eins.example/bvb", "x")]}
     n.seiten = {
-        "https://eins.example/fest": html("Fest in Sinzheim", "Alle feiern in Sinzheim.", "<link rel='alternate' type='application/rss+xml' href='/rss'>"),
+        "https://eins.example/fest": html("Fest in Musterdorf", "Alle feiern in Musterdorf.", "<link rel='alternate' type='application/rss+xml' href='/rss'>"),
         "https://eins.example/bvb": html("BVB siegt", "Der BVB trifft im Stadion, der Trainer jubelt."),
-        "https://zwei.example/abo": html("Abo in Sinzheim", "Text", "<meta property='article:content_tier' content='locked'>"),
+        "https://zwei.example/abo": html("Abo in Musterdorf", "Text", "<meta property='article:content_tier' content='locked'>"),
         "https://drei.example/fremd": html("Anderswo", "Nichts von hier."),
         "https://vier.example/um": "-> http://192.168.1.1/geheim",
         "https://sechs.example/robots.txt": "User-agent: *\nDisallow: /",
-        "https://sechs.example/v": html("Sinzheim", "verboten"),
-        "https://sieben.example/kopie": html("Großes Fest", "Alle feiern in Sinzheim."),
+        "https://sechs.example/v": html("Musterdorf", "verboten"),
+        "https://sieben.example/kopie": html("Großes Fest", "Alle feiern in Musterdorf."),
     }
     return NewsKern(hass, ConfigEntry())
 
@@ -58,12 +58,12 @@ def test_ganzer_ablauf(hass):
         a = kern.ansicht
         assert len(a["artikel"]) == 1
         eins = a["artikel"][0]
-        assert eins["orte"] == ["Sinzheim"] and eins["quelle"] == "Testblatt" and "text" not in eins and len(eins["auch"]) == 1
+        assert eins["orte"] == ["Musterdorf"] and eins["quelle"] == "Testblatt" and "text" not in eins and len(eins["auch"]) == 1
         assert len(kern.artikel(eins["id"])["text"]) == 5
         g = a["ausgelassen"]
         assert (g["bezahl"], g["fremd"], g["gesperrt"], g["bezahl_bei"]) == (1, 1, 3, [("zwei.example", 1)])
         assert not any("192.168" in u for u, _ in hass.netz.abrufe)
-        assert a["quellen"][0]["url"] == "https://eins.example/rss" and a["lokal"]["name"] == "Sinzheim"
+        assert a["quellen"][0]["url"] == "https://eins.example/rss" and a["lokal"]["name"] == "Musterdorf"
         # zweiter Lauf holt keine Seite noch einmal
         vorher = sum(u.endswith("/fest") for u, _ in hass.netz.abrufe)
         assert await kern.async_suchen() == {"neu": 0}
@@ -72,14 +72,14 @@ def test_ganzer_ablauf(hass):
         # Thema dazu, dann beide Bereiche filtern
         t = (await kern.async_dienst("thema_anlegen", {"worte": "BVB"}))["thema"]
         await ruhe(kern)
-        assert {x["titel"]: (x["orte"], x["themen"]) for x in kern.ansicht["artikel"]} == {"Fest in Sinzheim": (["Sinzheim"], []), "BVB siegt": ([], [t])}
+        assert {x["titel"]: (x["orte"], x["themen"]) for x in kern.ansicht["artikel"]} == {"Fest in Musterdorf": (["Musterdorf"], []), "BVB siegt": ([], [t])}
         assert next(x for x in kern.ansicht["artikel"] if x["themen"])["kategorie"] == "sport"
         f = (await kern.async_dienst("thema_anlegen", {"worte": "feiern, trifft", "ausschliessen": True, "lokal": True, "allgemein": False}))["thema"]
         await ruhe(kern)
         assert [x["titel"] for x in kern.ansicht["artikel"]] == ["BVB siegt"] and kern.ansicht["ausgelassen"]["gefiltert"] == 2
         await kern.async_dienst("thema_aendern", {"thema": f, "lokal": False, "allgemein": True})
         await ruhe(kern)
-        assert [x["titel"] for x in kern.ansicht["artikel"]] == ["Fest in Sinzheim"]
+        assert [x["titel"] for x in kern.ansicht["artikel"]] == ["Fest in Musterdorf"]
         await kern.async_dienst("thema_entfernen", {"thema": f})
         await ruhe(kern)
         assert len(kern.ansicht["artikel"]) == 2
@@ -90,7 +90,7 @@ def test_ganzer_ablauf(hass):
         await kern.async_dienst("alle_gelesen", {"rueckgaengig": True})
         assert not any(x["gelesen"] for x in kern.ansicht["artikel"])
         await kern.async_dienst("einstellungen", {"ohne_kategorien": "sport"})
-        assert [x["titel"] for x in kern.ansicht["artikel"]] == ["Fest in Sinzheim"]
+        assert [x["titel"] for x in kern.ansicht["artikel"]] == ["Fest in Musterdorf"]
         await kern.async_dienst("quelle_aendern", {"seite": "eins.example"})
         assert kern.ansicht["artikel"] == []
 
@@ -112,7 +112,7 @@ def test_kategorien_neu_beim_laden(hass):
     async def los():
         a = {"teaser": "", "url": "https://a.example/x", "quelle": "A", "bild": "", "datum": "2026-01-01T10:00:00+00:00", "dazu": "2026-01-01T10:00:00+00:00",
              "text": [["p", "Das ist der Text und er ist auf Deutsch."]], "ganz": True, "gelesen": True, "gemerkt": True, "auch": [], "orte": [], "themen": []}
-        alt = {"artikel": {"1": {**a, "titel": "Dynamo Dresden gegen Karlsruhe", "kategorie": "gesundheit"},
+        alt = {"artikel": {"1": {**a, "titel": "Dynamo Dresden gegen Stuttgart", "kategorie": "gesundheit"},
                            "2": {**a, "titel": "Etwas anderes", "kategorie": "kultur"}}}
         kern = NewsKern(hass, ConfigEntry())
         await kern._store.async_save(alt)
@@ -154,7 +154,7 @@ def test_suche_faellt_aus(hass):
 def _gespeichert(titel, tage, nr, gelesen=False, text=None):
     d = (JETZT - timedelta(days=tage)).isoformat(timespec="seconds")
     return {"titel": titel, "teaser": "", "url": f"https://a{nr}.example/x", "quelle": f"Blatt {nr}", "bild": "", "datum": d, "dazu": d, "kategorie": "sonstiges", "rubrik": "",
-            "text": [["p", text or f"Das ist der {nr}. Text und er ist auf Deutsch. {SATZ}"]], "ganz": True, "gelesen": gelesen, "gemerkt": False, "auch": [], "orte": ["Sinzheim"], "themen": []}
+            "text": [["p", text or f"Das ist der {nr}. Text und er ist auf Deutsch. {SATZ}"]], "ganz": True, "gelesen": gelesen, "gemerkt": False, "auch": [], "orte": ["Musterdorf"], "themen": []}
 
 
 def test_altes_kommt_nicht_wieder(hass):
@@ -168,7 +168,7 @@ def test_altes_kommt_nicht_wieder(hass):
         kern._aufraeumen()
         assert not kern.daten["artikel"] and k in kern.daten["gesehen"]
         # dieselbe Adresse, und derselbe Artikel unter neuer Adresse mit neuem Datum
-        hass.netz.suche["Sinzheim"].append(("Fest", "https://acht.example/neu", "x"))
+        hass.netz.suche["Musterdorf"].append(("Fest", "https://acht.example/neu", "x"))
         hass.netz.seiten["https://acht.example/neu"] = hass.netz.seiten["https://eins.example/fest"]
         assert await kern.async_suchen() == {"neu": 0}
         assert kern.daten["geprueft"][k][0] == "gesehen"

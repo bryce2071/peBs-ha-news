@@ -42,3 +42,14 @@ Nachrichten in Home Assistant, die wirklich interessieren: zu eigenen Suchwörte
 - `sensor.pebs_news_ungelesen`: Zahl der neuen Artikel, dazu Zahlen je Suchwort und die neuesten Titel
 - `button.pebs_news_aktualisieren`: sofort suchen
 - Aktionen: `aktualisieren`, `artikel_aendern`, `alle_gelesen`, `thema_anlegen`, `thema_aendern`, `thema_entfernen`, `umkreis`, `quelle_hinzufuegen`, `quelle_aendern`, `einstellungen`
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE).
+
+## Haftungsausschluss
+
+Privates Hobbyprojekt – kostenlos und ohne Gewähr. Die Nutzung erfolgt auf eigene Gefahr; prüfe Ergebnisse und
+Einstellungen selbst, bevor du dich darauf verlässt.
+
+*Private hobby project, provided free of charge and without any warranty – use at your own risk.*
