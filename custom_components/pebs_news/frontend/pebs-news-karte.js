@@ -6,13 +6,17 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.7.4";
+const VERSION = "1.8.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const zahl = (n, stellen = 0) => (Number(n) || 0).toLocaleString("de-DE", { maximumFractionDigits: stellen });
 const web = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
+// Weiterleiten: Teilen-Auswahl des Geräts. Die Android-App von Home Assistant kennt navigator.share nicht, öffnet aber „intent:“-Adressen
+const teilenText = (a) => [a.titel, `${a.quelle}, ${new Date(a.datum).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}`, web(a.url)].filter(Boolean).join("\n");
+const teilenIntent = (titel, text) => `intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.SUBJECT=${encodeURIComponent(titel)};S.android.intent.extra.TEXT=${encodeURIComponent(text)};end`;
+const inAndroidApp = (kennung) => /Android/.test(kennung) && /Home Assistant\//.test(kennung);
 const tageHer = (iso) => { const d = new Date(iso); return isNaN(d) ? Infinity : Math.round((new Date().setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0)) / 86400000); };
 const uhr = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 const tag = (iso) => { const t = tageHer(iso); return t <= 0 ? "Heute" : t === 1 ? "Gestern" : new Date(iso).toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "2-digit" }); };
@@ -1834,6 +1838,7 @@ class PebsNewsKarte extends HTMLElement {
       ${a.orte.length > 1 ? `<p class="leise">Orte: ${esc(a.orte.join(", "))}</p>` : ""}
       ${a.ganz ? "" : this._hinweis("", "mdi:text-short", "Hier ist nur ein Auszug lesbar, der ganze Text steht auf der Webseite.")}<div class="text">${text}</div>
       <div class="knoepfe"><a class="knopf klein" href="${esc(web(a.url))}" target="_blank" rel="noopener noreferrer"><ha-icon icon="mdi:open-in-new"></ha-icon><span>Quelle öffnen</span></a>
+      <button type="button" class="knopf flach klein" data-aktion="weiterleiten" data-artikel="${id}"><ha-icon icon="mdi:share-variant"></ha-icon><span>Weiterleiten</span></button>
       <button type="button" class="knopf flach klein" data-aktion="aendern" data-artikel="${id}" data-was="gemerkt" data-wert="${a.gemerkt ? 0 : 1}"><ha-icon icon="mdi:bookmark${a.gemerkt ? "-remove" : "-plus"}-outline"></ha-icon><span>${a.gemerkt ? "Nicht mehr merken" : "Merken"}</span></button>
       <button type="button" class="knopf flach klein" data-aktion="aendern" data-artikel="${id}" data-was="gelesen" data-wert="0"><ha-icon icon="mdi:email-mark-as-unread"></ha-icon><span>Wieder neu</span></button>
       ${this._admin ? `<button type="button" class="knopf flach klein" data-aktion="seite-aus" data-seite="${esc(a.rechner)}"><ha-icon icon="mdi:eye-off-outline"></ha-icon><span>${esc(a.rechner)} ausblenden</span></button>` : ""}
@@ -1898,6 +1903,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Farbige Kästen:</b> Jede Gruppe hat eine eigene Farbe, vom Balken oben bis zur Zeile „Ende …“ unten. Bei Tagen hat jeder Wochentag seine Farbe, bei Kategorien ist es die Farbe der Kategorie.",
       "<b>„Alle … zeigen“ und „weitere zeigen“</b> hängen die nächsten Artikel unten an. Die Ansicht bleibt stehen, du blätterst einfach weiter.",
       "<b>Quelle und Datum</b> stehen unter jedem Artikel. Ein Tipp auf die Quelle öffnet das Original.",
+      "<b>Weiterleiten (neu in 1.8):</b> Der Knopf steht im aufgeklappten Artikel neben „Quelle öffnen“ und öffnet die Teilen-Auswahl von Android, zum Beispiel für WhatsApp oder E-Mail. Verschickt werden Titel, Quelle, Datum und Link. Kennt ein Gerät keine Teilen-Auswahl, wird der Text kopiert und du fügst ihn selbst ein. Fragt Android „Nur einmal“ oder „Immer“, nimm „Nur einmal“, sonst geht es künftig immer in dieselbe App.",
       "<b>Im Menü links</b> steht neben „News“ dieselbe Zahl neuer Artikel wie oben in der Karte. Ist alles gelesen, verschwindet sie.",
       "<b>Kategorien</b> (Polizei, Politik, Sport …) erkennt die Integration an Wörtern im Artikel. Rubrik der Webseite und Titel zählen am meisten, dann der Vorspann, der Text nur begrenzt. Das liegt manchmal daneben.",
       "<b>„Alle gelesen“</b> oben gilt für alles, was du gerade ausgewählt hast, an einer Gruppe nur für diese Gruppe. Derselbe Knopf steht auch <b>unter jeder Gruppe</b> (ohne Gruppen unter der Liste), mit der Zahl der Artikel, die er markiert. Es lässt sich 10 Minuten lang rückgängig machen.",
@@ -1938,6 +1944,16 @@ class PebsNewsKarte extends HTMLElement {
     const p = PebsPosition.anbinden(this.shadowRoot), davor = knopf.closest(".mitte")?.previousElementSibling;
     const eintrag = p?.halt && davor && p.eintrag(davor);
     if (eintrag) p.halt.kette = [eintrag];
+  }
+
+  /* Öffnet die Teilen-Auswahl (null = am Knopf bleibt nichts stehen); ohne Teilen-Auswahl kommt der Text in die Zwischenablage */
+  async _weiterleiten(a) {
+    const text = teilenText(a);
+    if (inAndroidApp(navigator.userAgent)) { window.location.href = teilenIntent(a.titel, text); return null; }
+    if (navigator.share) {
+      try { await navigator.share({ title: a.titel, text }); return null; } catch (e) { if (e?.name === "AbortError") return null; }
+    }
+    return PebsMarkieren.kopieren(text);
   }
 
   async _aufklappen(id) {
@@ -1999,6 +2015,11 @@ class PebsNewsKarte extends HTMLElement {
           if (d.was === "gelesen") { this._bleibt.delete(d.artikel); this._auf = ""; this._render(); }
         }, { ok: d.was === "gemerkt" && d.wert === "1" ? "✓ Gemerkt" : "✓ Geändert" });
         break;
+      case "weiterleiten": {
+        const a = this._d.artikel.find((x) => x.id === d.artikel);
+        if (a) speichern(() => this._weiterleiten(a), { laeuft: "Wird geöffnet …", ok: "✓ Text kopiert", fehler: "✗ Nicht möglich" });
+        break;
+      }
       case "alle": this._frage = true; this._render(); break;
       case "alle-nein": this._frage = false; this._render(); break;
       case "alle-ja": {

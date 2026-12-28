@@ -22,6 +22,7 @@
 - `PebsNewsMenue` in der Karte: Zahl am Menüpunkt `/pebs-news`. Hängt am Aufbau von `ha-sidebar` (`#sidebar-panel-<pfad>`, `.badge`) – nach Frontend-Umbauen prüfen.
 - Google News wird nicht genutzt (dessen `robots.txt` erlaubt es nicht).
 - Knöpfe, die Artikel nachladen (`mehr`, `gruppe-ganz`), rufen vor dem Zeichnen `_nachUnten(k)` auf: hält den Artikel über dem Knopf fest, sonst springt die Ansicht ans Ende der neuen Artikel.
+- „Weiterleiten“ (seit 1.8.0, `_weiterleiten`): In der Android-App von Home Assistant gibt es kein `navigator.share` (WebView); die App startet aber `intent:`-Adressen (Quelltext geprüft 28.12.2026: `FrontendViewModel.onUrlIntercepted`), daher `teilenIntent` mit ACTION_SEND. Erkannt an der Browserkennung (`inAndroidApp`). Sonst `navigator.share`, sonst Zwischenablage. Werte im Intent immer mit `encodeURIComponent`. Einen Auswahl-Titel (createChooser) kann eine `intent:`-Adresse nicht mitgeben.
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.
 
 ## Öffentliches Repo
