@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.7.2";
+const VERSION = "1.7.3";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1844,6 +1844,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Nur Aktuelles:</b> Gezeigt werden Artikel, die höchstens 2 Tage alt sind. Die Zahl der Tage änderst du hinter dem Zahnrad unter „Suche“.",
       "<b>Dieselbe Meldung</b> auf mehreren Seiten steht nur einmal in der Liste, die anderen Seiten stehen unten im Artikel. Das gilt auch, wenn eine andere Seite mit eigenen Worten über dasselbe Ereignis schreibt. Hast du die Meldung schon gelesen, kommt sie nicht noch einmal als neu.",
       "<b>Alte Artikel mit neuem Datum:</b> Manche Seiten veröffentlichen denselben Artikel Tage später noch einmal. Er wird 14 Tage lang wiedererkannt und nicht erneut gezeigt.",
+      "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
     ]) : "") + teil("suche", "mdi:magnify", "So funktioniert’s: Wörter und Umkreis", [
       "<b>Finden</b> bei „News allgemein“ sucht überall nach dem Wort und bekommt oben einen eigenen Knopf. Das Wort muss im Titel oder Vorspann stehen oder mindestens zweimal im Text. „E-Autos“ findet auch „E-Auto“, aber nicht „Elektroauto“: solche Wörter mit Komma dazuschreiben.",
       "<b>Ausschließen</b> lässt Artikel weg, in denen eines der Wörter irgendwo vorkommt, auch mitten im Wort: „Unfall“ trifft „Verkehrsunfall“. Wörter unter fünf Buchstaben zählen nur als ganzes Wort.",
