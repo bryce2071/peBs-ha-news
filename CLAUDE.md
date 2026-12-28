@@ -9,6 +9,7 @@
 ## Prüfen
 
 - `python -m pytest -q tests` (ohne Home Assistant, Attrappen in `tests/conftest.py`), `node --check` für die Karte.
+- Scrollen im echten Browser: `python tests/browser_scrollen.py` (braucht Playwright mit Chromium, läuft nicht in der GitHub-Prüfung).
 
 ## Aufbau
 
@@ -23,6 +24,7 @@
 - Google News wird nicht genutzt (dessen `robots.txt` erlaubt es nicht).
 - Knöpfe, die Artikel nachladen (`mehr`, `gruppe-ganz`), rufen vor dem Zeichnen `_nachUnten(k)` auf: hält den Artikel über dem Knopf fest, sonst springt die Ansicht ans Ende der neuen Artikel.
 - „Weiterleiten“ (seit 1.8.0, `_weiterleiten`): In der Android-App von Home Assistant gibt es kein `navigator.share` (WebView); die App startet aber `intent:`-Adressen (Quelltext geprüft 28.12.2026: `FrontendViewModel.onUrlIntercepted`), daher `teilenIntent` mit ACTION_SEND. Erkannt an der Browserkennung (`inAndroidApp`). Sonst `navigator.share`, sonst Zwischenablage. Werte im Intent immer mit `encodeURIComponent`. Einen Auswahl-Titel (createChooser) kann eine `intent:`-Adresse nicht mitgeben.
+- „Beim Scrollen als gelesen markieren“ (seit 1.9.0; Schalter je Gerät, `localStorage` `pebs_news_scrollen`, Vorgabe an): `_beobachten` hängt einen `IntersectionObserver` an alle `.artikel.neu`, `_bewegt` markiert, was mindestens `GESEHEN_MS` im Bild war und oben hinausging. Rollt die Karte selbst (`PebsPosition` hält oder `frei`), zählt es nicht. `_wartet` = noch nicht gespeichert, `_abschicken` schickt gesammelt `alle_gelesen` mit `sammeln: true` (ein gemeinsames „Rückgängig“). `_bleibtNeu` = zurückgeholt, wird nicht noch einmal markiert. `_ruhigZeichnen` wartet, bis die Seite steht; `_nurGeaendertes` tauscht nur geänderte Zeilen der Liste. Knopf `rest` am Ende, weil die letzten Artikel nie hinausscrollen.
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.
 
 ## Öffentliches Repo

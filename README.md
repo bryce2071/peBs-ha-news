@@ -12,6 +12,7 @@ Nachrichten in Home Assistant, die wirklich interessieren: zu eigenen Suchwörte
 - **Kategorien:** Polizei, Sport, Politik, Verkehr, Wirtschaft, Kultur, Wetter, Gesundheit; einzelne lassen sich ganz ausblenden
 - **Farbige Gruppen:** jeder Tag bzw. jede Kategorie steht in einem eigenen farbigen Kasten mit Balken oben und Abschlusszeile unten
 - **Neu und gelesen:** Zahl der neuen Artikel gesamt, je Bereich, Kategorie und Gruppe; „Alle gelesen“ für die Auswahl oder nur für eine Gruppe (Knopf über und unter der Gruppe), 10 Minuten lang rückgängig zu machen
+- **Beim Scrollen als gelesen markieren:** Artikel, die oben aus dem Bild scrollen, gelten als gelesen, auch zugeklappt; je Gerät abschaltbar, rückgängig zu machen, mit „Rest als gelesen markieren“ am Ende der Liste
 - **Zahl im Menü:** neue Artikel stehen auch links in der Seitenleiste, wenn das Dashboard unter `/pebs-news` liegt
 - **Sortieren** nach Datum oder neue oben, **gruppieren** nach Tag oder Kategorie, suchen, merken
 - **Nur deutschsprachige Artikel**, auch wenn der Umkreis über die Grenze reicht

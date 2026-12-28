@@ -19,6 +19,9 @@ alle_gelesen:
     rueckgaengig:
       selector:
         boolean: {}
+    sammeln:
+      selector:
+        boolean: {}
 einstellungen:
   fields:
     minuten:

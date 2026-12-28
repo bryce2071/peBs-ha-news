@@ -59,6 +59,10 @@
         "rueckgaengig": {
           "name": "Undo",
           "description": "Take back the last marking."
+        },
+        "sammeln": {
+          "name": "Collect",
+          "description": "Add to the previous marking, so undo takes back all of it."
         }
       }
     },

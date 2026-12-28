@@ -59,6 +59,10 @@
         "rueckgaengig": {
           "name": "Rückgängig",
           "description": "Das letzte Markieren zurücknehmen."
+        },
+        "sammeln": {
+          "name": "Sammeln",
+          "description": "Zum vorigen Markieren dazuzählen, Rückgängig holt dann alles zusammen zurück."
         }
       }
     },

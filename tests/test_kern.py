@@ -89,6 +89,14 @@ def test_ganzer_ablauf(hass):
         assert all(x["gelesen"] for x in kern.ansicht["artikel"]) and kern.ansicht["rueckgaengig"] == 2
         await kern.async_dienst("alle_gelesen", {"rueckgaengig": True})
         assert not any(x["gelesen"] for x in kern.ansicht["artikel"])
+        # Beim Scrollen: mehrere Pakete, ein gemeinsames „Rückgängig“
+        for x in list(kern.ansicht["artikel"]):
+            assert await kern.async_dienst("alle_gelesen", {"artikel": [x["id"]], "sammeln": True}) == {"anzahl": 1}
+        assert kern.ansicht["rueckgaengig"] == 2
+        assert await kern.async_dienst("alle_gelesen", {"artikel": [], "sammeln": True}) == {"anzahl": 0}
+        assert kern.ansicht["rueckgaengig"] == 2
+        await kern.async_dienst("alle_gelesen", {"rueckgaengig": True})
+        assert not any(x["gelesen"] for x in kern.ansicht["artikel"])
         await kern.async_dienst("einstellungen", {"ohne_kategorien": "sport"})
         assert [x["titel"] for x in kern.ansicht["artikel"]] == ["Fest in Musterdorf"]
         await kern.async_dienst("quelle_aendern", {"seite": "eins.example"})

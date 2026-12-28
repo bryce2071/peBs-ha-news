@@ -540,7 +540,12 @@ class NewsKern:
             ids = [k for k, a in self.sichtbar() if not a["gelesen"] and (wahl is None or k in wahl)]
             for k in ids:
                 self.daten["artikel"][k]["gelesen"] = True
-            self._rueck = {"ids": ids, "zeit": dt_util.utcnow()} if ids else None
+            alt = self._rueck
+            if _wahr(d.get("sammeln")) and alt and dt_util.utcnow() - alt["zeit"] <= timedelta(minutes=RUECKGAENGIG_MINUTEN):
+                # beim Scrollen kommen viele kleine Pakete: „Rückgängig“ holt sie zusammen zurück
+                self._rueck = {"ids": list(dict.fromkeys([*alt["ids"], *ids])), "zeit": dt_util.utcnow() if ids else alt["zeit"]}
+            else:
+                self._rueck = {"ids": ids, "zeit": dt_util.utcnow()} if ids else None
         self._speichern(bald=True)
         return {"anzahl": len(ids)}
 

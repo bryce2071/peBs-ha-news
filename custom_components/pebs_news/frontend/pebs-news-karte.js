@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.8.0";
+const VERSION = "1.9.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -41,6 +41,8 @@ const FILTER = { neu: "Neu", gelesen: "Gelesen", alle: "Alle", gemerkt: "Gemerkt
 const SORTIERUNG = { neueste: "Datum: neueste zuerst", aelteste: "Datum: älteste zuerst", neu: "Neue Artikel oben" };
 const GRUPPEN = { tag: "Nach Tag", kategorie: "Nach Kategorie", keine: "Ohne Gruppen" };
 const JE_GRUPPE = 6;
+const GESEHEN_MS = 500; // so lange muss ein Artikel im Bild gewesen sein, damit Hinausscrollen als gelesen zählt
+const SAMMELN_MS = 1500; // beim Scrollen Gelesenes gesammelt speichern
 
 // ------------------------------------------------------------------ Position halten (gleich in allen peBs-Karten)
 // Was man antippt, bleibt beim Neuzeichnen der Karte genau an seiner Stelle auf dem Bildschirm – auch wenn sie kurz
@@ -1536,6 +1538,11 @@ class PebsNewsKarte extends HTMLElement {
       if (s in SORTIERUNG) this._sort = s;
       if (g in GRUPPEN) this._gruppe = g;
     } catch (_e) { /* ohne Speicher: neueste zuerst, nach Tag */ }
+    this._beimScrollen = true; // oben hinausgescrollte Artikel als gelesen markieren
+    try { this._beimScrollen = localStorage.getItem(`${DOMAIN}_scrollen`) !== "aus"; } catch (_e) { /* ohne Speicher: an */ }
+    this._imBild = new Map(); // Artikel im Bild: seit wann
+    this._wartet = new Set(); // beim Scrollen gelesen, noch nicht gespeichert
+    this._bleibtNeu = new Set(); // zurückgeholt oder „Wieder neu“: Scrollen markiert sie nicht noch einmal
     this._ganzeGruppe = new Set(); // Kategorien, die ganz ausgeklappt sind
     this._suche = "";
     this._anzahl = 30;
@@ -1557,6 +1564,14 @@ class PebsNewsKarte extends HTMLElement {
     w.addEventListener("error", (e) => { if (e.target?.localName === "img") e.target.classList.add("weg"); }, true); // Bild nicht ladbar
     w.addEventListener("click", (e) => this._klick(e));
     w.addEventListener("change", (e) => { if (e.target?.dataset?.sofort) this._sofort(e.target);
+      if (e.target?.dataset?.scrollen) {
+        this._beimScrollen = e.target.checked;
+        try { localStorage.setItem(`${DOMAIN}_scrollen`, this._beimScrollen ? "an" : "aus"); } catch (_e) { /* ohne Speicher */ }
+        e.target.blur();
+        this._imBild.clear();
+        this._render();
+        this._beobachten();
+      }
       const wahl = e.target?.dataset?.ansicht;
       if (wahl) {
         const wert = e.target.value;
@@ -1569,7 +1584,7 @@ class PebsNewsKarte extends HTMLElement {
       if (e.key === "Enter" && e.target?.localName === "input") e.target.closest("[data-form]")?.querySelector("button[data-haupt]")?.click();
     });
     w.addEventListener("input", (e) => {
-      if (e.target?.id === "suche") { this._suche = e.target.value; this._anzahl = 30; this._render(); }
+      if (e.target?.id === "suche") { this._suche = e.target.value; this._anzahl = 30; this._imBild.clear(); this._render(); }
     });
   }
 
@@ -1589,17 +1604,33 @@ class PebsNewsKarte extends HTMLElement {
 
   connectedCallback() {
     if (this._hass && !this._abo) { this._laden(); this._abonnieren(); }
-    this._minute = setInterval(() => this._render(), 60000); // „vor 3 Min.“ läuft weiter
+    this._minute = setInterval(() => this._ruhigZeichnen(), 60000); // „vor 3 Min.“ läuft weiter
+    // Wird die App weggelegt, gleich speichern, was beim Scrollen gelesen wurde
+    this._weg = this._weg || (() => { if (document.visibilityState === "hidden") this._abschicken(); });
+    document.addEventListener("visibilitychange", this._weg);
+    this._beobachten();
   }
 
   disconnectedCallback() {
     clearInterval(this._minute);
+    clearTimeout(this._ruheUhr);
+    document.removeEventListener("visibilitychange", this._weg);
+    this._waechter?.disconnect();
+    this._imBild.clear();
+    this._abschicken();
     if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
   }
 
   async _laden() {
     try {
-      this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      const vorher = new Set((this._d?.artikel || []).filter((a) => a.gelesen).map((a) => a.id));
+      const d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      for (const a of d.artikel) {
+        if (this._wartet.has(a.id)) a.gelesen = true; // noch nicht gespeichert
+        else if (!a.gelesen && vorher.has(a.id)) this._bleibtNeu.add(a.id);
+        else if (a.gelesen) this._bleibtNeu.delete(a.id);
+      }
+      this._d = d;
       this._fehler = "";
     } catch (e) {
       this._fehler = e?.message || String(e);
@@ -1610,7 +1641,7 @@ class PebsNewsKarte extends HTMLElement {
       if (b) this._bereich = b === "umkreis" ? b : this._d.themen.find((t) => t.name === b || t.id === b)?.id || "alle";
     }
     if (this._d && !["alle", "umkreis"].includes(this._bereich) && !this._suchthemen().some((t) => t.id === this._bereich)) this._bereich = "alle";
-    this._render();
+    this._ruhigZeichnen();
   }
 
   _abonnieren() {
@@ -1656,8 +1687,67 @@ class PebsNewsKarte extends HTMLElement {
   _wechseln(neu) {
     Object.assign(this, { _anzahl: 30, _auf: "", _frage: false }, neu);
     this._bleibt.clear();
+    this._imBild.clear();
     this._ganzeGruppe.clear();
     this._render();
+  }
+
+  // ------------------------------------------------------------ Beim Scrollen gelesen
+
+  /* Neue Artikel beobachten: Wer lange genug im Bild war und oben hinausscrollt, ist gelesen – auch zugeklappt */
+  _beobachten() {
+    this._waechter?.disconnect();
+    if (!this._beimScrollen || this._tab !== "liste" || !this.isConnected || typeof IntersectionObserver === "undefined") return;
+    const kopf = Math.round(PebsPosition.kopf(this));
+    if (!this._waechter || this._kopfHoehe !== kopf) {
+      this._kopfHoehe = kopf;
+      this._waechter = new IntersectionObserver((liste) => this._bewegt(liste), { rootMargin: `-${kopf}px 0px 0px 0px` });
+    }
+    for (const el of this.shadowRoot.querySelectorAll(".artikel.neu")) this._waechter.observe(el);
+  }
+
+  _bewegt(liste) {
+    const p = PebsPosition.anbinden(this.shadowRoot), jetzt = Date.now();
+    const vonSelbst = !!p && (!!p.halt || jetzt < p.frei); // die Karte hat gerollt, nicht der Nutzer
+    let neu = false;
+    for (const e of liste) {
+      const el = e.target, id = el.dataset.id, r = e.boundingClientRect;
+      if (!el.isConnected || !r.height) continue; // ersetzt oder ausgeblendet
+      if (e.isIntersecting) { if (!this._imBild.has(id)) this._imBild.set(id, jetzt); continue; }
+      const seit = this._imBild.get(id);
+      this._imBild.delete(id);
+      if (r.bottom > this._kopfHoehe + 1 || seit === undefined || jetzt - seit < GESEHEN_MS || vonSelbst || this._bleibtNeu.has(id)) continue;
+      const a = this._d?.artikel.find((x) => x.id === id);
+      if (!a || a.gelesen) continue;
+      a.gelesen = true;
+      this._bleibt.add(id);
+      this._wartet.add(id);
+      neu = true;
+    }
+    if (!neu) return;
+    this._ruhigZeichnen();
+    if (!this._sammelUhr) this._sammelUhr = setTimeout(() => this._abschicken(), SAMMELN_MS);
+  }
+
+  async _abschicken() {
+    clearTimeout(this._sammelUhr);
+    this._sammelUhr = 0;
+    if (this._sendet) await this._sendet;
+    const ids = [...this._wartet];
+    if (!ids.length || !this._hass) return;
+    this._sendet = this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "alle_gelesen", service_data: { artikel: ids, sammeln: true }, return_response: true })
+      .then(() => { for (const id of ids) this._wartet.delete(id); })
+      .catch(() => { if (this.isConnected && !this._sammelUhr) this._sammelUhr = setTimeout(() => this._abschicken(), 15000); }) // z. B. Verbindung weg: später noch einmal
+      .finally(() => { this._sendet = null; });
+    await this._sendet;
+  }
+
+  /* Nicht zeichnen, während die Seite rollt – sonst ruckelt es */
+  _ruhigZeichnen() {
+    clearTimeout(this._ruheUhr);
+    const p = PebsPosition.anbinden(this.shadowRoot);
+    if (this._gebaut && p && Date.now() - p.gerollt < 250) this._ruheUhr = setTimeout(() => this._ruhigZeichnen(), 150);
+    else this._render();
   }
 
   // ------------------------------------------------------------ Zeichnen
@@ -1691,7 +1781,8 @@ class PebsNewsKarte extends HTMLElement {
     if (aktiv && el.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName) && html) return;
     // Angefangene Eingaben überstehen das Neuzeichnen
     const alt = new Map([...el.querySelectorAll("[data-start]")].map((f) => [f.dataset.feld, f]));
-    el.innerHTML = html;
+    if (id !== "inhalt" || !this._nurGeaendertes(el, html)) el.innerHTML = html;
+    if (id === "inhalt") this._beobachten();
     for (const f of el.querySelectorAll("[data-start]")) {
       const v = alt.get(f.dataset.feld);
       if (!v) continue;
@@ -1699,6 +1790,19 @@ class PebsNewsKarte extends HTMLElement {
       else if (v.value !== v.dataset.start) f.value = v.value;
     }
     this._teile[id] = html;
+  }
+
+  /* Artikelliste: Stehen dieselben Zeilen da, nur die geänderten tauschen – Bilder flackern nicht, die Ansicht steht */
+  _nurGeaendertes(el, html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    const neu = [...t.content.children], alt = this._zeilen;
+    const name = (n) => n.dataset.id || n.dataset.kopf || n.dataset.fuss || n.className;
+    this._zeilen = neu.map((n) => ({ name: name(n), html: n.outerHTML }));
+    if (!alt || !this._teile.inhalt || el.children.length !== neu.length || alt.length !== neu.length || this._zeilen.some((z, i) => z.name !== alt[i].name)) return false;
+    const da = [...el.children];
+    neu.forEach((n, i) => { if (this._zeilen[i].html !== alt[i].html) da[i].replaceWith(n); });
+    return true;
   }
 
   _hinweis(art, icon, html) { return `<div class="hinweis ${art}"><ha-icon icon="${icon}"></ha-icon><div>${html}</div></div>`; }
@@ -1743,7 +1847,14 @@ class PebsNewsKarte extends HTMLElement {
     const wahl = (name, texte, wert, titel) => `<select data-ansicht="${name}" aria-label="${titel}" title="${titel}">${Object.entries(texte).map(([id, t]) => `<option value="${id}"${id === wert ? " selected" : ""}>${t}</option>`).join("")}</select>`;
     return `<div class="leiste">${wahl("sort", SORTIERUNG, this._sort, "Sortieren")}${wahl("gruppe", GRUPPEN, this._gruppe, "Gruppieren")}</div><div class="leiste"><div class="umschalter" role="group" aria-label="Anzeigen">${Object.entries(FILTER).map(([id, t]) => `<button type="button" class="${this._filter === id ? "an" : ""}" data-aktion="filter" data-filter="${id}" aria-pressed="${this._filter === id}">${t}</button>`).join("")}</div>
       ${d.rueckgaengig ? `<button type="button" class="knopf flach klein" data-aktion="rueck"><ha-icon icon="mdi:undo"></ha-icon><span>Rückgängig (${zahl(d.rueckgaengig)})</span></button>` : ""}
-      ${this._alleKnopf()}</div>`;
+      ${this._alleKnopf()}</div>
+      <label class="haken scrollen"><input type="checkbox" data-scrollen="1"${this._beimScrollen ? " checked" : ""}> Beim Scrollen als gelesen markieren</label>`;
+  }
+
+  /* Die letzten Artikel können oben nicht hinausscrollen – dafür dieser Knopf ganz unten */
+  _restKnopf(gezeigt) {
+    const n = this._beimScrollen ? gezeigt.filter((a) => !a.gelesen).length : 0;
+    return n ? `<div class="gruppe-fuss rest"><button type="button" class="knopf klein" data-aktion="rest"><ha-icon icon="mdi:check-all"></ha-icon><span>Rest als gelesen markieren (${zahl(n)})</span></button></div>` : "";
   }
 
   /* „Alle gelesen“ für die ganze Auswahl, mit Rückfrage – oben und, wenn es keine Gruppen gibt, auch unter der Liste */
@@ -1775,13 +1886,15 @@ class PebsNewsKarte extends HTMLElement {
       return `<div class="fuss" data-fuss="${esc(schluessel)}" style="--g:${farbe}"><span>${gezeigt < n ? `<b>${esc(text)}</b> · ${zahl(gezeigt)} von ${zahl(n)} Artikeln` : `Ende <b>${esc(text)}</b> · ${zahl(n)} Artikel`}</span>${neu ? `<button type="button" class="knopf flach klein" data-aktion="gruppe-gelesen" data-gruppe="${esc(schluessel)}" title="${esc(text)}: alle als gelesen markieren"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen (${zahl(neu)})</span></button>` : ""}</div>`;
     };
     if (this._gruppe === "kategorie" && !this._kat) {
+      const gezeigt = [];
       return Object.keys(d.kategorien).map((k) => {
         const liste = alle.filter((a) => a.kategorie === k), ganz = this._ganzeGruppe.has(k) || liste.length <= JE_GRUPPE + 1;
         if (!liste.length) return "";
         const farbe = KATEGORIE[k][1], sichtbar = ganz ? liste : liste.slice(0, JE_GRUPPE);
+        gezeigt.push(...sichtbar);
         return kopf(`k:${k}`, d.kategorien[k], liste, farbe, `<ha-icon icon="${KATEGORIE[k][0]}"></ha-icon>`) + sichtbar.map((a) => this._zeile(a, farbe)).join("")
           + (ganz ? "" : `<div class="mitte ing" style="--g:${farbe}"><button type="button" class="knopf flach klein" data-aktion="gruppe-ganz" data-gruppe="${k}">Alle ${zahl(liste.length)} zeigen</button></div>`) + fuss(`k:${k}`, d.kategorien[k], liste, farbe, sichtbar.length);
-      }).join("");
+      }).join("") + this._restKnopf(gezeigt);
     }
     const inGruppe = (a) => this._gruppenName(a);
     const sichtbar = alle.slice(0, this._anzahl);
@@ -1800,7 +1913,7 @@ class PebsNewsKarte extends HTMLElement {
     }).join("");
     const mehr = alle.length - this._anzahl;
     return zeilen + (mehr > 0 ? `<div class="mitte${letzter ? " ing" : ""}"${letzter ? ` style="--g:${farbe}"` : ""}><button type="button" class="knopf flach klein" data-aktion="mehr">${Math.min(mehr, 30)} weitere zeigen (noch ${zahl(mehr)})</button></div>` : "")
-      + (letzter ? ende(letzter) : this._alleKnopf() && `<div class="gruppe-fuss">${this._alleKnopf()}</div>`);
+      + (letzter ? ende(letzter) : (mehr > 0 || !this._beimScrollen) && this._alleKnopf() && `<div class="gruppe-fuss">${this._alleKnopf()}</div>` || "") + (mehr > 0 ? "" : this._restKnopf(sichtbar));
   }
 
   /* Bei „Neue Artikel oben“ wären Tage doppelt – dann heißen die Gruppen Neu und Gelesen */
@@ -1898,6 +2011,9 @@ class PebsNewsKarte extends HTMLElement {
     return (this._tab === "liste" ? teil("lesen", "mdi:help-circle-outline", "So funktioniert’s: Lesen", [
       "<b>Zuletzt aktualisiert (neu in 1.7):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Artikel antippen</b> klappt den ganzen Text auf und markiert ihn als gelesen. Neue sind farbig und tragen „NEU“. Der Lesestand gilt für alle, die das Dashboard nutzen.",
+      "<b>Beim Scrollen als gelesen markieren (neu in 1.9):</b> Scrollt ein Artikel oben aus dem Bild, gilt er als gelesen, auch zugeklappt. Er verliert nur die Farbe und „NEU“ und bleibt stehen, bis du die Ansicht wechselst oder neu öffnest. Was weniger als eine halbe Sekunde zu sehen war, bleibt neu, zum Beispiel bei sehr schnellem Wischen.",
+      "<b>Doch nicht gelesen?</b> „Rückgängig“ oben holt alles zurück, was du zuletzt beim Scrollen gelesen hast. Zurückgeholte Artikel und solche mit „Wieder neu“ markiert das Scrollen nicht noch einmal, solange die Seite offen ist. Das geht bis 10 Minuten nach dem letzten Markieren.",
+      "<b>„Rest als gelesen markieren“</b> steht ganz unten, weil die letzten Artikel oben nicht hinausscrollen können. Der Haken unter „Neu, Gelesen, Alle“ schaltet das Markieren beim Scrollen aus, auf jedem Gerät für sich.",
       "<b>Oben</b> wählst du den Bereich: alles, der Umkreis oder eines deiner Suchwörter. Die Zahl daneben zählt die neuen Artikel, ebenso bei den Kategorien und an jeder Gruppe.",
       "<b>Sortieren und gruppieren:</b> nach Datum des Artikels oder neue zuerst, gruppiert nach Tag oder Kategorie. Dieses Gerät merkt sich deine Wahl.",
       "<b>Farbige Kästen:</b> Jede Gruppe hat eine eigene Farbe, vom Balken oben bis zur Zeile „Ende …“ unten. Bei Tagen hat jeder Wochentag seine Farbe, bei Kategorien ist es die Farbe der Kategorie.",
@@ -2034,7 +2150,12 @@ class PebsNewsKarte extends HTMLElement {
         break;
       }
       case "gruppe-ganz": this._nachUnten(k); this._ganzeGruppe.add(d.gruppe); this._render(); break;
-      case "rueck": speichern(() => this._dienst("alle_gelesen", { rueckgaengig: true }), { ok: "✓ Zurückgeholt" }); break;
+      case "rest": {
+        const ids = [...w.querySelectorAll(".artikel.neu")].map((x) => x.dataset.id);
+        speichern(async () => { await this._abschicken(); await this._dienst("alle_gelesen", { artikel: ids }); });
+        break;
+      }
+      case "rueck": speichern(async () => { await this._abschicken(); await this._dienst("alle_gelesen", { rueckgaengig: true }); }, { ok: "✓ Zurückgeholt" }); break;
       case "seite-aus": speichern(async () => { await this._dienst("quelle_aendern", { seite: d.seite, ausblenden: true }); }, { ok: "✓ Ausgeblendet" }); break;
       case "seite-an": speichern(() => this._dienst("quelle_aendern", { seite: d.seite, ausblenden: false })); break;
       case "art": this._aus[d.thema] = d.aus === "1"; this._render(); break;
@@ -2104,6 +2225,7 @@ class PebsNewsKarte extends HTMLElement {
       .chip.gross { font-size: 14px; min-height: 40px; padding: 7px 13px; } .chip.an { background: var(--akzent); border-color: var(--akzent); color: var(--text-primary-color, #fff); } .chip i { font-style: normal; font-weight: 700; font-size: 12px; border-radius: 999px; padding: 1px 7px; background: var(--akzent); color: var(--text-primary-color, #fff); } .chip.an i { background: rgba(0,0,0,.28); color: #fff; } .chip.plus { border-style: dashed; }
       input:not([type=checkbox]) { font: inherit; font-size: 16px; padding: 9px 10px; border: 1px solid var(--rand); border-radius: 10px; background-color: var(--card-background-color, #fff); color: var(--primary-text-color); box-sizing: border-box; min-width: 0; width: 100%; } input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--akzent); }
       .leiste { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; } .umschalter { display: inline-flex; border: 1px solid var(--rand); border-radius: 10px; overflow: hidden; } .umschalter button { border: 0; background: transparent; color: var(--primary-text-color); padding: 8px 13px; min-height: 40px; cursor: pointer; font-size: 14px; } .umschalter .an { background: var(--akzent); color: var(--text-primary-color, #fff); } .frage { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+      .haken.scrollen { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; cursor: pointer; }
       .gruppe-fuss { display: flex; justify-content: flex-end; padding: 10px 0 4px; }
       .gruppe, .ing, .fuss { --gf: color-mix(in srgb, var(--g) 88%, #000); box-sizing: border-box; }
       .gruppe { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; margin: 28px 0 0; padding: 8px 10px 8px 14px; min-height: 56px; border-radius: 16px 16px 0 0; background: var(--gf); } .gruppe h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; font-weight: 700; color: #fff; }
