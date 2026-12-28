@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_news"
 NAME = "peBs News"
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_VERSION = 1
@@ -38,7 +38,7 @@ OVERPASS_URLS = ("https://overpass-api.de/api/interpreter", "https://overpass.ku
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 MSN_URL = "https://assets.msn.com/content/view/v2/Detail/de-de/"
 KENNUNG = "peBs-News"
-AGENT = f"Mozilla/5.0 (compatible; {KENNUNG}/{VERSION}; Home Assistant; +https://github.com/bryce2071/peBs-ha-news-nach-suchworten-und-lokalnews)"
+AGENT = f"Mozilla/5.0 (compatible; {KENNUNG}/{VERSION}; Home Assistant; +https://github.com/bryce2071/peBs-ha-news)"
 
 MINUTEN = 60  # Vorgabe: so oft wird gesucht
 MINUTEN_MIN = 30

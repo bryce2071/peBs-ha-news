@@ -10,11 +10,11 @@
     "http",
     "websocket_api"
   ],
-  "documentation": "https://github.com/bryce2071/peBs-ha-news-nach-suchworten-und-lokalnews",
+  "documentation": "https://github.com/bryce2071/peBs-ha-news",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/bryce2071/peBs-ha-news-nach-suchworten-und-lokalnews/issues",
+  "issue_tracker": "https://github.com/bryce2071/peBs-ha-news/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.9.0"
+  "version": "1.9.1"
 }
