@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.10.0";
+const VERSION = "1.11.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1601,6 +1601,170 @@ PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [ro
   + "ha-icon, ha-svg-icon, ha-state-icon, ha-icon-button, ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-slider, ha-select";
 // ------------------------------------------------------------------ Ende „Markieren und kopieren“
 
+// ------------------------------------------------------------------ Fragezeichen und Zahnrad (gleich in allen peBs-Karten)
+// Über der Karte steht rechts außen eine schmale Zeile mit zwei Zeichen: Fragezeichen = Erklärungen (grün umrandet),
+// Zahnrad = Einstellungen (blau umrandet). Nur die Zeichen öffnen (nicht die Zeile, kein Pfeil nach unten); der Bereich
+// geht direkt darunter auf und schiebt die Karte nach unten. Oben und unten hat er je eine Zeile in der Rahmenfarbe mit
+// Pfeil nach oben, die auf ganzer Breite schließt. Die Erklärungen sind nach Abschnitten gegliedert (Balken über die
+// ganze Breite): „Zu den Einstellungen“ (nur solange sie offen sind), „Zum Reiter …“ (nur der gerade offene), „Allgemein“.
+// Muster: peBs FRITZ!Box-Infos 1.14.0 (Wünsche des Nutzers vom 30.12.2026); Stand des Bausteins: 30.12.2026.
+//
+// Einbinden (Karten, die alles neu zeichnen – shadowRoot.innerHTML = …):
+//   direkt nach dem Zeichnen, vor dem Anbinden der Klicks:
+//     PebsLeiste.zeichnen(this, { hilfe: () => [[titel, html], …], einst: () => html, geaendert: bool, neu: () => this._render() });
+//   hilfe  – Abschnitte der Erklärungen; leere fallen weg. Fehlt hilfe, gibt es kein Fragezeichen.
+//   einst  – eigene Einstellungen der Karte als HTML (wird in den blauen Bereich gesetzt). Fehlt einst, zeigt die Karte
+//            das Zahnrad nur, wenn „peBs Menü-Zahlen“ Schalter für sie hat (es fragt dann pebsEinstellungenPlatz() ab).
+//   einstHilfe – Erklärung zu den Einstellungen (HTML), steht bei offenen Einstellungen als erster Abschnitt.
+//   geaendert – oranger Punkt am Zahnrad (nicht gespeicherte Änderungen).
+//   schonen – true: Erklärungen und Einstellungen nur bei Änderung neu setzen, die Einstellungen nie, während darin
+//            getippt wird (für Karten, die nur Teile neu zeichnen und ihre Klicks an der Wurzel abfangen).
+//   neu    – zeichnet die Karte neu, wenn ein Bereich auf- oder zugeht. Fehlt neu (Karten, die ihr Gerüst nur einmal bauen),
+//            zeichnet nur der Baustein seine Zeile und Bereiche neu.
+//   In der Karte außerdem: pebsEinstellungenPlatz() { return PebsLeiste.platz(this); }
+// Der Baustein hält seine Zeile und die beiden Bereiche in einem eigenen Knoten und setzt ihn nach jedem Zeichnen wieder
+// an den Anfang – so überleben die Schalter von „peBs Menü-Zahlen“ das Neuzeichnen. Offen/zu merkt er sich selbst:
+// PebsLeiste.offen(karte, "einst" | "hilfe") und PebsLeiste.oeffnen(karte, name, auf = true, zeichnen = true).
+class PebsLeiste {
+  static stand(karte) {
+    return (karte._pl ||= { hilfe: false, einst: false, mz: 0, knoten: null, opt: {}, gebunden: false });
+  }
+
+  static offen(karte, name) { return !!PebsLeiste.stand(karte)[name === "hilfe" ? "hilfe" : "einst"]; }
+
+  static oeffnen(karte, name, auf = true, zeichnen = true) {
+    const p = PebsLeiste.stand(karte), n = name === "hilfe" ? "hilfe" : "einst";
+    if (p[n] === !!auf) return;
+    p[n] = !!auf;
+    if (!zeichnen) return;
+    if (typeof p.opt.neu === "function") p.opt.neu(); else PebsLeiste.zeichnen(karte, p.opt); // ohne „neu“ zeichnet nur der Baustein neu
+  }
+
+  // Für „peBs Menü-Zahlen“ (ab 2.14.0): Platz für seine Schalter, solange die Einstellungen offen sind
+  static platz(karte) {
+    const p = PebsLeiste.stand(karte), neu = !PebsLeiste.mzDa(p);
+    p.mz = Date.now();
+    if (neu && p.knoten) PebsLeiste.leiste(karte); // jetzt ist bekannt, dass es Schalter gibt: Zahnrad zeigen
+    return p.einst && p.knoten ? p.knoten.querySelector("#pl-mz") : null;
+  }
+
+  static mzDa(p) { return Date.now() - p.mz < 20000; }
+
+  static esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+  static bauen(karte) {
+    const p = PebsLeiste.stand(karte);
+    if (p.knoten) return p.knoten;
+    const k = p.knoten = document.createElement("div");
+    k.id = "pl";
+    const zu = (name, icon, text) => `<div id="pl-${name}" class="pl pl-${name}" hidden><button type="button" class="pl-zu" data-pl="${name}-zu" title="${text} schließen"><ha-icon icon="${icon}"></ha-icon><span>${text}</span><b>▴</b></button><div id="pl-${name}-inhalt" class="pl-inhalt"></div>${name === "einst" ? `<div id="pl-mz" class="pl-inhalt pl-mz"></div>` : ""}<button type="button" class="pl-zu unten" data-pl="${name}-zu" data-unten="1" title="${text} schließen"><b>▴</b>${text} schließen</button></div>`;
+    k.innerHTML = `<style>${PebsLeiste.stil()}</style><div id="pl-leiste"></div>${zu("hilfe", "mdi:help-circle-outline", "Erklärungen")}${zu("einst", "mdi:cog-outline", "Einstellungen")}`;
+    return k;
+  }
+
+  static binden(karte) {
+    const p = PebsLeiste.stand(karte), w = karte.shadowRoot;
+    if (p.gebunden || !w || typeof w.addEventListener !== "function") return;
+    p.gebunden = true;
+    w.addEventListener("click", (ev) => {
+      const el = (ev.composedPath?.() || []).find((x) => x?.dataset?.pl);
+      if (!el || !p.knoten?.contains(el)) return;
+      ev.stopPropagation();
+      const a = el.dataset.pl;
+      if (a === "hilfe") PebsLeiste.oeffnen(karte, "hilfe", !p.hilfe);
+      else if (a === "einst") PebsLeiste.oeffnen(karte, "einst", !p.einst);
+      else if (a === "hilfe-zu" || a === "einst-zu") {
+        PebsLeiste.oeffnen(karte, a.startsWith("hilfe") ? "hilfe" : "einst", false);
+        // unten geschlossen: die Zeile mit den Zeichen wieder ins Bild holen (nur so weit wie nötig)
+        if (el.dataset.unten) {
+          const z = p.knoten.querySelector("#pl-leiste");
+          if (typeof PebsPosition !== "undefined" && PebsPosition.zeigen) PebsPosition.zeigen(z);
+        }
+      }
+    }, true);
+  }
+
+  static leiste(karte) {
+    const p = PebsLeiste.stand(karte), o = p.opt, ziel = p.knoten.querySelector("#pl-leiste");
+    const mitHilfe = typeof o.hilfe === "function", mitEinst = typeof o.einst === "function" || PebsLeiste.mzDa(p);
+    if (!mitEinst && p.einst) p.einst = false;
+    const html = !mitHilfe && !mitEinst ? "" : `<div class="pl-leiste">${mitHilfe ? `<button type="button" class="pl-knopf pl-k-hilfe${p.hilfe ? " an" : ""}" data-pl="hilfe" aria-expanded="${p.hilfe}" aria-label="Erklärungen" title="Erklärungen zu dem, was gerade offen ist"><ha-icon icon="mdi:help-circle-outline"></ha-icon></button>` : ""}${mitEinst ? `<button type="button" class="pl-knopf pl-k-einst${p.einst ? " an" : ""}" data-pl="einst" aria-expanded="${p.einst}" aria-label="Einstellungen" title="Einstellungen${o.geaendert ? " – nicht gespeicherte Änderungen" : ""}"><ha-icon icon="mdi:cog-outline"></ha-icon>${o.geaendert ? `<span class="pl-punkt">•</span>` : ""}</button>` : ""}</div>`;
+    if (p.leisteHtml !== html) { ziel.innerHTML = html; p.leisteHtml = html; }
+  }
+
+  static zeichnen(karte, opt = {}) {
+    const w = karte.shadowRoot;
+    if (!w || typeof document === "undefined" || typeof w.insertBefore !== "function") return; // Tests ohne echtes DOM: ohne Zeile
+    const p = PebsLeiste.stand(karte);
+    p.opt = opt;
+    const k = PebsLeiste.bauen(karte);
+    PebsLeiste.binden(karte);
+    if (w.firstChild !== k) w.insertBefore(k, w.firstChild);
+    PebsLeiste.leiste(karte);
+    const teil = (titel, html) => (html ? `<div class="pl-teil"><div class="pl-titel">${titel}</div>${html}</div>` : "");
+    const hilfe = k.querySelector("#pl-hilfe"), einst = k.querySelector("#pl-einst");
+    // zuerst die Einstellungen: Ihre Erklärung („Zu den Einstellungen“) kann dabei erst entstehen
+    einst.hidden = !p.einst;
+    const eigen = p.einst && typeof opt.einst === "function" ? opt.einst() || "" : "";
+    const ziel = k.querySelector("#pl-einst-inhalt");
+    // schonen: Bereich nur bei Änderung neu setzen und nie, während darin getippt wird (Karten, die nur Teile neu zeichnen)
+    const aktiv = w.activeElement, tippt = opt.schonen && aktiv && ziel.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName);
+    if (!(opt.schonen && (tippt || p.einstHtml === eigen))) { ziel.innerHTML = eigen; p.einstHtml = eigen; }
+    ziel.hidden = !eigen;
+    const hilfeAuf = p.hilfe && typeof opt.hilfe === "function";
+    hilfe.hidden = !hilfeAuf;
+    const hilfeHtml = hilfeAuf
+      ? (p.einst && opt.einstHilfe ? teil("Zu den Einstellungen", typeof opt.einstHilfe === "function" ? opt.einstHilfe() : opt.einstHilfe) : "")
+        + (opt.hilfe() || []).filter(Boolean).map(([t, h]) => teil(t, h)).join("")
+      : "";
+    // schonen: Aufgeklapptes bleibt offen, solange sich der Text nicht ändert
+    if (!(opt.schonen && p.hilfeHtml === hilfeHtml)) { k.querySelector("#pl-hilfe-inhalt").innerHTML = hilfeHtml; p.hilfeHtml = hilfeHtml; }
+  }
+
+  static stil() {
+    const grund = "var(--card-background-color, var(--ha-card-background, #fff))";
+    return `
+      #pl { display: block; color: var(--primary-text-color); font-size: 14px; }
+      .pl-leiste { display: flex; justify-content: flex-end; align-items: center; gap: 2px; min-height: 32px; padding: 0 8px; }
+      .pl-knopf { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--secondary-text-color); cursor: pointer; --mdc-icon-size: 20px; }
+      .pl-knopf:hover, .pl-knopf:focus-visible { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); outline: none; }
+      .pl-knopf.pl-k-einst.an { color: #1976d2; } .pl-knopf.pl-k-hilfe.an { color: var(--success-color, #43a047); }
+      .pl-punkt { position: absolute; top: -2px; right: 4px; font-size: 20px; line-height: 1; color: var(--accent-color, #ff9800); }
+      .pl { --pl-farbe: #1976d2; --pl-grund: color-mix(in srgb, var(--primary-text-color) 7%, ${grund}); --pl-kopf: color-mix(in srgb, var(--primary-text-color) 28%, ${grund});
+        margin: 0 8px 8px; border: 2px solid var(--pl-farbe); border-radius: 12px; overflow: hidden; background: var(--pl-grund); color: var(--primary-text-color); }
+      .pl[hidden], .pl-inhalt[hidden] { display: none; }
+      .pl-hilfe { --pl-farbe: var(--success-color, #43a047); --pl-grund: color-mix(in srgb, var(--success-color, #43a047) 9%, ${grund}); --pl-kopf: color-mix(in srgb, var(--success-color, #43a047) 46%, ${grund}); }
+      .pl-zu { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; margin: 0; padding: 2px 12px; border: 0; border-radius: 0; background: var(--pl-farbe); font: inherit; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer; text-align: left; --mdc-icon-size: 16px; }
+      .pl-zu span { flex: 1; min-width: 0; } .pl-zu b { flex: none; font-size: 13px; padding: 0 6px; }
+      .pl-zu.unten { justify-content: center; font-weight: 500; } .pl-zu.unten b { padding: 0 6px 0 0; }
+      .pl-inhalt { padding: 6px 12px 8px; } .pl-mz:empty { display: none; } .pl-inhalt:not([hidden]) + .pl-mz { border-top: 1px solid var(--divider-color); }
+      .pl-titel { margin: 10px -12px 4px; padding: 6px 12px; background: var(--pl-kopf); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--primary-text-color); }
+      .pl-hilfe .pl-inhalt { padding-top: 0; } .pl-hilfe .pl-teil:first-child > .pl-titel { margin-top: 0; }
+      .pl-einst #pl-einst-inhalt h3, .pl-einst #pl-einst-inhalt h4 { margin: 14px -12px 8px; padding: 6px 12px; background: var(--pl-kopf); font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+      .pl-einst #pl-einst-inhalt > :first-child > h4:first-child, .pl-einst #pl-einst-inhalt > h4:first-child { margin-top: -6px; }
+      /* Einstellungen, die die Karte bisher als eigenen Kasten (.einst) in sich zeigte: ohne dessen Rahmen */
+      #pl .pl-einst .einst { border: 0; border-radius: 0; padding: 0; margin: 0; background: none; }
+      /* Einstellungen, die die Karte bisher als Fenster (.dialog) zeigte: hier ohne Kasten, Schatten und feste Breite */
+      #pl .pl-einst .dialog { position: static; width: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: none; overflow: visible; transform: none; animation: none; }
+      /* … oder als Kasten in der Kopfzeile (.panel.settings mit eigener Überschrift .p-title) */
+      #pl .pl-einst .panel { max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: none; }
+      #pl .pl-einst .panel > .p-title:first-child { display: none; }
+      /* Erklärungen als Zeilen – gleich, wie die Karte ihre zugeklappten Erklärungen baut (details.pebs-hilfe, .hilfe, .erkl …) */
+      #pl .pl-hilfe details { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+      #pl .pl-hilfe details + details { border-top: 1px solid color-mix(in srgb, var(--pl-farbe) 18%, transparent); }
+      #pl .pl-hilfe details > summary { display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 0; font-size: 14px; font-weight: 400; color: var(--primary-text-color); cursor: pointer; list-style: none; }
+      #pl .pl-hilfe details > summary::-webkit-details-marker { display: none; }
+      #pl .pl-hilfe details > summary ha-icon { --mdc-icon-size: 18px; flex: none; color: var(--secondary-text-color); transform: none; }
+      #pl .pl-hilfe details > summary .pebs-hilfe-pfeil, #pl .pl-hilfe details > summary .pfeil, #pl .pl-hilfe details > summary ha-icon[icon^="mdi:chevron"] { display: none; }
+      #pl .pl-hilfe details > :not(summary) { font-size: 13.5px; line-height: 1.45; color: var(--primary-text-color); }
+      #pl .pl-hilfe details ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+      #pl .pl-hilfe details p { margin: 6px 0 0; }
+      @media print { #pl { display: none; } }
+    `;
+  }
+}
+// ------------------------------------------------------------------ Ende „Fragezeichen und Zahnrad“
+
 class PebsNewsKarte extends HTMLElement {
   // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
   get _sp() {
@@ -1618,7 +1782,7 @@ class PebsNewsKarte extends HTMLElement {
     PebsKlappen.anbinden(this.shadowRoot);
     this._d = null;
     this._fehler = "";
-    this._tab = "liste"; // liste oder einstellungen
+    this._tab = "liste"; // ab 1.11.0 immer „liste“: Die Einstellungen stehen hinter dem Zahnrad über der Karte (siehe get/set _tab)
     this._bereich = "alle"; // alle, umkreis oder Kennung eines Themas
     this._kat = ""; // leer: alle Kategorien
     this._filter = "alle";
@@ -1844,6 +2008,13 @@ class PebsNewsKarte extends HTMLElement {
 
   // ------------------------------------------------------------ Zeichnen
 
+  // ab 1.11.0: Die Einstellungen sind keine eigene Ansicht mehr, sondern der blaue Bereich hinter dem Zahnrad über der
+  // Karte (Baustein PebsLeiste). this._tab bleibt für älteren Code: Lesen ergibt immer „liste“, „einstellungen“ setzen
+  // öffnet den Bereich.
+  get _tab() { return "liste"; }
+  set _tab(wert) { if (wert === "einstellungen") PebsLeiste.oeffnen(this, "einst", true, false); }
+  pebsEinstellungenPlatz() { return PebsLeiste.platz(this); }
+
   _render() {
     if (!this._hass) return;
     if (this._mk.halten(() => this._render())) return;
@@ -1861,8 +2032,15 @@ class PebsNewsKarte extends HTMLElement {
     this._setzen("kats", liste ? this._kats() : "");
     this._setzen("leiste", liste ? this._leiste() : "");
     this._setzen("inhalt", !d ? (this._fehler ? this._hinweis("fehler", "mdi:alert-circle-outline", `<b>${HERKUNFT} antwortet nicht.</b><br>${esc(this._fehler)}`) : `<p class="leise">Wird geladen …</p>`)
-      : liste ? this._artikelListe() : this._einstellungen());
-    this._setzen("erkl", d ? this._erklaerungen() : "");
+      : this._artikelListe());
+    // ab 1.11.0: Erklärungen hinter dem Fragezeichen, Einstellungen hinter dem Zahnrad über der Karte
+    PebsLeiste.zeichnen(this, d ? {
+      hilfe: () => [["Zur Liste", this._erklaerungen("liste")], ["Allgemein", this._erklaerungen("allgemein")]],
+      einst: () => this._einstellungen(),
+      einstHilfe: () => this._erklaerungen("einst"),
+      schonen: true,
+      neu: () => this._render(),
+    } : {});
   }
 
   /* Bereich nur neu setzen, wenn sich sein HTML geändert hat und niemand gerade darin tippt */
@@ -1902,8 +2080,7 @@ class PebsNewsKarte extends HTMLElement {
   _kopf() {
     const d = this._d, liste = this._tab === "liste", neu = d ? d.artikel.filter((a) => !a.gelesen).length : 0;
     return `<div class="kopf"><div class="titel"><ha-icon icon="mdi:newspaper-variant-multiple-outline"></ha-icon><span>${esc(this._config?.titel || HERKUNFT)}</span>${liste && neu ? `<span class="gesamt">${zahl(neu)} neu</span>` : ""}</div><div class="knoepfe">
-      ${liste && d ? `<button type="button" class="knopf flach klein" data-pebs-ak${d.laeuft ? `="laeuft"` : ""} data-aktion="aktualisieren" title="Jetzt nach neuen Artikeln suchen"><ha-icon icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button>` : ""}
-      <button type="button" class="knopf flach klein" data-aktion="tab" ${liste ? `aria-label="Wörter, Umkreis und Einstellungen" title="Wörter, Umkreis und Einstellungen"` : ""}><ha-icon icon="${liste ? "mdi:cog-outline" : "mdi:arrow-left"}"></ha-icon>${liste ? "" : "<span>Zurück</span>"}</button></div></div>`;
+      ${liste && d ? `<button type="button" class="knopf flach klein" data-pebs-ak${d.laeuft ? `="laeuft"` : ""} data-aktion="aktualisieren" title="Jetzt nach neuen Artikeln suchen"><ha-icon icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button>` : ""}</div></div>`;
   }
 
   _stand() {
@@ -2098,9 +2275,10 @@ class PebsNewsKarte extends HTMLElement {
 
   // ------------------------------------------------------------ Erklärungen (zugeklappt)
 
-  _erklaerungen() {
+  /* was: „liste“ (Lesen), „einst“ (Wörter und Umkreis – steht bei offenen Einstellungen oben) oder „allgemein“ */
+  _erklaerungen(was) {
     const teil = (id, icon, titel, punkte) => `<details class="erkl" data-offen="e-${id}"${this._offen.has(`e-${id}`) ? " open" : ""}><summary><ha-icon icon="${icon}"></ha-icon>${titel}</summary><ul>${punkte.map((p) => `<li>${p}</li>`).join("")}</ul></details>`;
-    return (this._tab === "liste" ? teil("lesen", "mdi:help-circle-outline", "So funktioniert’s: Lesen", [
+    return (was === "liste" ? teil("lesen", "mdi:help-circle-outline", "So funktioniert’s: Lesen", [
       "<b>Zuletzt aktualisiert (neu in 1.7):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Artikel antippen</b> klappt den ganzen Text auf und markiert ihn als gelesen. Neue sind farbig und tragen „NEU“. Der Lesestand gilt für alle, die das Dashboard nutzen.",
       "<b>Beim Scrollen als gelesen markieren (neu in 1.9):</b> Scrollt ein Artikel oben aus dem Bild, gilt er als gelesen, auch zugeklappt. Er verliert nur die Farbe und „NEU“ und bleibt stehen, bis du die Ansicht wechselst oder neu öffnest. Was weniger als eine halbe Sekunde zu sehen war, bleibt neu, zum Beispiel bei sehr schnellem Wischen.",
@@ -2121,7 +2299,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Alte Artikel mit neuem Datum:</b> Manche Seiten veröffentlichen denselben Artikel Tage später noch einmal. Er wird 14 Tage lang wiedererkannt und nicht erneut gezeigt.",
       "<b>Auf- und Zuklappen (neu in 1.10):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Du kannst die Zeile irgendwo antippen, nicht nur am Pfeil. Ein Tipp auf eine offene Überschrift klappt wieder zu, ebenso die Zeile „Zuklappen“ am Ende des aufgeklappten Bereichs.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
-    ]) : "") + teil("suche", "mdi:magnify", "So funktioniert’s: Wörter und Umkreis", [
+    ]) : "") + (was === "einst" ? teil("suche", "mdi:magnify", "So funktioniert’s: Wörter und Umkreis", [
       "<b>Finden</b> bei „News allgemein“ sucht überall nach dem Wort und bekommt oben einen eigenen Knopf. Das Wort muss im Titel oder Vorspann stehen oder mindestens zweimal im Text. „E-Autos“ findet auch „E-Auto“, aber nicht „Elektroauto“: solche Wörter mit Komma dazuschreiben.",
       "<b>Ausschließen</b> lässt Artikel weg, in denen eines der Wörter irgendwo vorkommt, auch mitten im Wort: „Unfall“ trifft „Verkehrsunfall“. Wörter unter fünf Buchstaben zählen nur als ganzes Wort.",
       "<b>Lokalnews und News allgemein</b> werden getrennt gefiltert. Ist ein Wort nur bei „News allgemein“ ausgeschlossen, bleiben örtliche Artikel damit sichtbar.",
@@ -2131,11 +2309,15 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Nur Deutsch:</b> Artikel in anderen Sprachen werden weggelassen, zum Beispiel französische aus dem Elsass. Deutsche Artikel über Orte dort bleiben.",
       "<b>Bezahlartikel</b> werden erkannt und weggelassen. Rutscht einer durch, kannst du die Seite im Artikel ausblenden.",
       "<b>Nicht alles im Internet</b> ist auffindbar: Gezeigt wird, was die Nachrichtensuche kennt und was deine Quellen melden. Fehlt eine Seite, trag sie unter „Quellen“ ein.",
+    ]) : "") + (was === "allgemein" ? teil("leiste", "mdi:help-circle-outline", "Fragezeichen und Zahnrad (neu in 1.11)", [
+      "Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte: „Zur Liste“ und „Allgemein“, bei offenen Einstellungen zuerst „Zu den Einstellungen“.",
+      "Das <b>Zahnrad</b> daneben öffnet Wörter, Umkreis, Quellen und Einstellungen direkt unter der Zeile – die Artikel bleiben darunter stehen. Dort stehen auch die Schalter „Im Menü mitzählen“.",
+      "Nur die beiden Zeichen öffnen. Der Bereich ist grün (Erklärungen) bzw. blau (Einstellungen) umrandet und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.",
     ]) + teil("technik", "mdi:shield-check-outline", "Datenschutz und Automationen", [
       "Home Assistant fragt direkt bei Bing und den Nachrichtenseiten an. Die Orte kommen von OpenStreetMap, dorthin geht der Mittelpunkt auf etwa 100 m gerundet. Bilder lädt dein Gerät von den Nachrichtenseiten.",
       "<code>sensor.pebs_news_ungelesen</code> zählt die neuen Artikel, mit Zahlen je Suchwort und den neuesten Titeln. <code>button.pebs_news_aktualisieren</code> sucht sofort.",
       "Mit <code>bereich: umkreis</code> oder dem Namen eines Suchworts in der Kartenkonfiguration startet die Karte gleich dort.",
-    ]) + `<p class="version">${HERKUNFT} ${VERSION}</p>`;
+    ]) + `<p class="version">${HERKUNFT} ${VERSION}</p>` : "");
   }
 
   // ------------------------------------------------------------ Bedienen
@@ -2208,7 +2390,6 @@ class PebsNewsKarte extends HTMLElement {
     const speichern = (arbeit, texte) => this._sp.speichern(k, arbeit, texte);
     switch (d.aktion) {
       case "aktualisieren": PebsAktualisieren.anbinden(w).aktualisieren(k, () => this._dienst("aktualisieren")); break;
-      case "tab": this._treffer = null; this._thema = ""; this._aus = {}; this._wechseln({ _tab: this._tab === "liste" ? "einstellungen" : "liste" }); PebsPosition.zeigen(w.getElementById("kopf"), { glatt: false }); break;
       case "neues-thema": this._thema = ""; this._wechseln({ _tab: "einstellungen" }); { const f = w.querySelector('[data-feld="worte-neu"]'); PebsPosition.zeigen(f, { glatt: false }); f?.focus({ preventScroll: true }); } break;
       case "bereich": this._wechseln({ _bereich: d.bereich, _kat: "" }); break;
       case "kat": this._wechseln({ _kat: this._kat === d.kat ? "" : d.kat }); break;
