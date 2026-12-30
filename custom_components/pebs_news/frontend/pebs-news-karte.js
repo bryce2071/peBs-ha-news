@@ -6,7 +6,7 @@
  * …/abonnieren, Aktionen über die Dienste.
  * Optionen: titel, bereich (alle, umkreis oder Name eines Suchworts).
  */
-const VERSION = "1.9.2";
+const VERSION = "1.10.0";
 const DOMAIN = "pebs_news";
 const HERKUNFT = "peBs News";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -905,6 +905,97 @@ const pebsStand = (zeit) => {
 };
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
+// ------------------------------------------------------------------ Auf- und Zuklappen (gleich in allen peBs-Karten)
+// Jeder aufklappbare Bereich (<details>) zeigt rechts in seiner Überschrift einen Doppelpfeil als Markierung: nach unten =
+// lässt sich aufklappen, nach oben = ist offen. Die ganze Zeile der Überschrift reagiert auf Tipp und Klick, ein Tipp auf
+// eine offene Überschrift klappt den Bereich wieder zu. Ist ein Bereich offen, steht an seinem Ende die Zeile „Zuklappen“
+// mit Doppelpfeil nach oben – auch sie reagiert auf ganzer Breite. Danach rollt die Überschrift wieder ins Bild, falls sie
+// nach oben hinausgeschoben war. Am Aufbau der Karte ändert sich nichts: Pfeil und Zeile unten sind reine Gestaltung
+// (::after), der Tipp auf die Zeile unten wird an der Wurzel abgefangen; die Karte erfährt das Zuklappen wie gewohnt über
+// „toggle“. Ausnehmen: <details data-pebs-klapp="aus"> (z. B. Menüs, die nur wie ein Aufklapp-Bereich gebaut sind).
+// Einbinden: PebsKlappen.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsKlappen {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let k = PebsKlappen.gebunden.get(wurzel);
+    if (!k) {
+      k = new PebsKlappen(wurzel);
+      PebsKlappen.gebunden.set(wurzel, k);
+    }
+    return k;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsKlappen.stil());
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), blatt];
+    } catch (e) {
+      return; // ältere Browser oder Tests ohne echtes DOM: ohne Pfeil und ohne Zeile unten
+    }
+    if (typeof wurzel.addEventListener !== "function") return;
+    wurzel.addEventListener("click", (e) => this.klick(e));
+  }
+
+  // Ein Klick, der den Bereich selbst trifft (nicht seinen Inhalt), und zwar in der Zeile ganz unten
+  klick(e) {
+    const d = e.target;
+    if (!d || d.localName !== "details" || !d.open || d.getAttribute("data-pebs-klapp") === "aus") return;
+    if (!PebsKlappen.inZeileUnten(d, e.clientY)) return;
+    e.preventDefault();
+    d.open = false;
+    const kopf = d.querySelector(":scope > summary") || d;
+    const zeigen = () => {
+      const r = kopf.getBoundingClientRect();
+      const hoehe = window.innerHeight || document.documentElement.clientHeight;
+      if (r.top < 64 || r.bottom > hoehe) kopf.scrollIntoView({ block: "center", behavior: "auto" });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(zeigen);
+    else zeigen();
+  }
+
+  static inZeileUnten(d, y) {
+    const r = d.getBoundingClientRect();
+    let hoehe = 40, rand = 0;
+    try {
+      const zeile = getComputedStyle(d, "::after"), eigen = getComputedStyle(d);
+      const px = (v) => parseFloat(v) || 0;
+      hoehe = (px(zeile.height) || 20) + px(zeile.paddingTop) + px(zeile.paddingBottom) + px(zeile.borderTopWidth);
+      rand = px(eigen.paddingBottom) + px(eigen.borderBottomWidth);
+    } catch (e) {
+      /* dann mit den üblichen Maßen */
+    }
+    return y >= r.bottom - rand - hoehe - 1 && y <= r.bottom;
+  }
+
+  static pfeil(pfad) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#8a8a8a" d="${pfad}"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  }
+
+  static stil() {
+    const K = `details:not([data-pebs-klapp="aus"])`;
+    const runter = PebsKlappen.pfeil("M16.59,5.59L18,7L12,13L6,7L7.41,5.59L12,10.17L16.59,5.59M16.59,11.59L18,13L12,19L6,13L7.41,11.59L12,16.17L16.59,11.59Z");
+    const hoch = PebsKlappen.pfeil("M7.41,18.41L6,17L12,11L18,17L16.59,18.41L12,13.83L7.41,18.41M7.41,12.41L6,11L12,5L18,11L16.59,12.41L12,7.83L7.41,12.41Z");
+    return `
+      ${K} > summary { cursor: pointer; list-style: none; position: relative; box-sizing: border-box; padding-right: 30px;
+        min-height: 28px; -webkit-tap-highlight-color: transparent; }
+      ${K} > summary::-webkit-details-marker { display: none; }
+      ${K} > summary::marker { content: ""; }
+      ${K} > summary::after { content: ""; position: absolute; right: 4px; top: 50%; width: 22px; height: 22px;
+        margin: -11px 0 0; padding: 0; border: 0; transform: none; background: ${runter} center / 22px 22px no-repeat; }
+      ${K}[open] > summary::after { background-image: ${hoch}; }
+      ${K}[open]::after { content: "Zuklappen"; display: block; box-sizing: content-box; height: 20px; line-height: 20px;
+        margin: 8px 0 0; padding: 10px 30px 10px 4px; border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+        color: var(--secondary-text-color, #727272); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer;
+        background: ${hoch} right 4px center / 22px 22px no-repeat; -webkit-tap-highlight-color: transparent; }
+    `;
+  }
+}
+PebsKlappen.gebunden = new WeakMap();
+// ------------------------------------------------------------------ Ende „Auf- und Zuklappen“
+
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
 // drinsteht: in Suchfeldern immer, in den anderen Feldern, solange man darin schreibt (am Rechner auch beim Darüberfahren).
@@ -1524,6 +1615,7 @@ class PebsNewsKarte extends HTMLElement {
     this._mk = new PebsMarkieren(this.shadowRoot);
     PebsLeeren.anbinden(this.shadowRoot);
     PebsAktualisieren.anbinden(this.shadowRoot);
+    PebsKlappen.anbinden(this.shadowRoot);
     this._d = null;
     this._fehler = "";
     this._tab = "liste"; // liste oder einstellungen
@@ -2027,6 +2119,7 @@ class PebsNewsKarte extends HTMLElement {
       "<b>Nur Aktuelles:</b> Gezeigt werden Artikel, die höchstens 2 Tage alt sind. Die Zahl der Tage änderst du hinter dem Zahnrad unter „Suche“.",
       "<b>Dieselbe Meldung</b> auf mehreren Seiten steht nur einmal in der Liste, die anderen Seiten stehen unten im Artikel. Das gilt auch, wenn eine andere Seite mit eigenen Worten über dasselbe Ereignis schreibt. Hast du die Meldung schon gelesen, kommt sie nicht noch einmal als neu.",
       "<b>Alte Artikel mit neuem Datum:</b> Manche Seiten veröffentlichen denselben Artikel Tage später noch einmal. Er wird 14 Tage lang wiedererkannt und nicht erneut gezeigt.",
+      "<b>Auf- und Zuklappen (neu in 1.10):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Du kannst die Zeile irgendwo antippen, nicht nur am Pfeil. Ein Tipp auf eine offene Überschrift klappt wieder zu, ebenso die Zeile „Zuklappen“ am Ende des aufgeklappten Bereichs.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
     ]) : "") + teil("suche", "mdi:magnify", "So funktioniert’s: Wörter und Umkreis", [
       "<b>Finden</b> bei „News allgemein“ sucht überall nach dem Wort und bekommt oben einen eigenen Knopf. Das Wort muss im Titel oder Vorspann stehen oder mindestens zweimal im Text. „E-Autos“ findet auch „E-Auto“, aber nicht „Elektroauto“: solche Wörter mit Komma dazuschreiben.",

@@ -105,3 +105,17 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 ## Gemeinsame Bausteine (Stand 28.12.2026)
 
 - `PebsPosition` ab 1.7.4 (28.12.2026) wieder gleich wie in allen peBs-Karten (aus peBs Einkäufe): fängt `wurzel.innerHTML = …` ab und hält die Höhe der Karte, bis die neue `ha-card` ihren Inhalt zeigt; beim Tippen gelten zuerst Elemente mit `data-…`/`id`, dann erst Klassen; kennt „Weitere zeigen“-Knöpfe: Mit dem Attribut `data-pebs-weiter` am Knopf (bei Umschaltern nur zugeklappt) hält er fest, was über dem Knopf steht, und neue Zeilen wachsen nach unten.
+
+## Auf- und Zuklappen (gemeinsamer Baustein, Grundregel für alle peBs-Karten vom 30.12.2026)
+
+- Regel: Jede aufklappbare Zeile zeigt rechts den Doppelpfeil (zu: nach unten, offen: nach oben), reagiert auf ganzer
+  Breite, klappt beim Tipp auf die offene Überschrift wieder zu und hat am Ende des offenen Bereichs eine Zeile
+  „Zuklappen“, die ebenfalls auf ganzer Breite reagiert.
+- Technik: Baustein `PebsKlappen` (steht vor „✕ zum Leeren“), eingebunden mit `PebsKlappen.anbinden(this.shadowRoot)`.
+  Er gilt von selbst für jedes `<details>`: Pfeil = `summary::after`, Zeile unten = `details[open]::after`, der Tipp
+  darauf wird an der Wurzel abgefangen (`klick`, `inZeileUnten`) und setzt `open = false` – die Karte erfährt es über
+  `toggle` wie bei einem Tipp auf die Überschrift. Ausnehmen mit `data-pebs-klapp="aus"`.
+- Für neue Karten den Baustein unverändert aus dieser Karte nehmen und in der Hilfe zugeklappt erklären. Eigene
+  `summary::after`-Gestaltung in der Karte vermeiden (der Baustein belegt sie).
+- Noch nicht umgestellt (Stand 1.10.0): Artikel und Gruppen der Liste klappen mit eigenem Verfahren auf, nicht mit `<details>`.
+- Geprüft im Browser mit einer kleinen Testseite: Zeile ganz rechts antippen, Zeile unten, verschachtelte Bereiche, ausgenommener Bereich.
