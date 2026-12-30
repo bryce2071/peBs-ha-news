@@ -342,15 +342,21 @@ class NewsKern:
                 q["fehler"], q["pannen"] = str(err), q.get("pannen", 0) + 1
                 return []
             # Selbst eingetragene Quellen ganz prüfen, gefundene nur, wenn Titel oder Vorspann passen
-            return e[:25] if q["von"] == "hand" else [f for f in e if self._koennte(f"{f['titel']} . {f['teaser']}")]
+            return e[:25] if q["von"] == "hand" else await self.hass.async_add_executor_job(self._vorauswahl, e)
 
         for teil in await asyncio.gather(*(quelle(q) for q in self.daten["quellen"] if q["an"])):
             funde += teil
         self.daten["quellen"] = [q for q in self.daten["quellen"] if q["von"] == "hand" or q.get("pannen", 0) < 8]
         return funde, " ".join(fehler)
 
-    def _koennte(self, text: str) -> bool:
-        return bool(self._umkreis and self._umkreis.koennte(text)) or any(logik.thema_passt(t, text, "", "") for t in self._suchthemen())
+    def _vorauswahl(self, eintraege: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Einträge eines Feeds, in denen ein Ort oder Suchwort vorkommt. Läuft im Hintergrund, sonst steht Home Assistant so lange."""
+        umkreis, themen = self._umkreis, self._suchthemen()
+
+        def passt(text: str) -> bool:
+            return bool(umkreis and umkreis.koennte(text)) or any(logik.thema_passt(t, text, "", "") for t in themen)
+
+        return [f for f in eintraege if passt(f"{f['titel']} . {f['teaser']}")]
 
     async def _artikel_lesen(self, k: str, f: dict[str, Any], grenze: datetime) -> int:
         rechner = logik.rechner(f["link"])

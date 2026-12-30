@@ -217,3 +217,29 @@ def test_bestand_zusammenlegen(hass):
         assert set(kern.daten["artikel"]) == {"1"} and set(kern.daten["gesehen"]) == {"3"}
 
     asyncio.run(los())
+
+
+def test_vorauswahl_der_feeds_im_hintergrund(hass):
+    """Die Vorauswahl läuft nicht im Hauptablauf – sonst steht Home Assistant so lange."""
+    async def los():
+        kern = bauen(hass)
+        await kern.async_laden()
+        await kern.async_suchen()
+        kern.daten["quellen"] = [{"id": "x", "url": "https://zehn.example/feed", "name": "x", "von": "gefunden", "an": True, "fehler": ""}]
+
+        async def feed(url):
+            return [{"titel": "Fest in Musterdorf", "teaser": "", "link": "a"}, {"titel": "Anderswo", "teaser": "", "link": "b"}]
+
+        kern.netz.feed = feed
+        echt, namen = hass.async_add_executor_job, []
+
+        def merken(f, *a):
+            namen.append(getattr(f, "__name__", ""))
+            return echt(f, *a)
+
+        hass.async_add_executor_job = merken
+        funde, _ = await kern._funde()
+        assert "_vorauswahl" in namen
+        assert "a" in [f["link"] for f in funde] and "b" not in [f["link"] for f in funde]
+
+    asyncio.run(los())

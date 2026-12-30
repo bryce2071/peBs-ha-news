@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_news"
 NAME = "peBs News"
-VERSION = "1.9.1"
+VERSION = "1.9.2"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_VERSION = 1

@@ -1,3 +1,5 @@
+import re
+
 from custom_components.pebs_news import logik
 
 ORTE = [{"name": n, "art": a, "km": k, "einwohner": 0, **({"eigen": True} if n == "Musterdorf" else {})} for n, a, k in (
@@ -106,3 +108,16 @@ def test_gleiches_ereignis_und_wiederholung():
     x, y = logik.abdruck("Bericht vom Wochenende", text), logik.abdruck("Bericht vom Wochenende", " ".join(f"neu{i}" for i in range(80)))
     assert logik.wiederholung("Bericht vom Wochenende", x, "Anderer Titel", x)
     assert not logik.wiederholung("Bericht vom Wochenende", x, "Bericht vom Wochenende", y)
+
+
+def test_ortsmuster_wie_eine_einfache_liste():
+    """Der Baum aus Namen findet dasselbe wie alle Namen nebeneinander, längste zuerst."""
+    namen = ["Au", "Aue", "Auen", "Bad Muster", "Bad Musterfeld", "Muster", "Musterdorf", "Muster (Süd)", "Muster-Mitte", "Rohr", "Rohrs", "Ro"]
+    teile = [re.escape(n) + (r"(?:er(?:innen|in|n|s)?|s)?" if len(n) >= 4 else "") for n in sorted(namen, key=len, reverse=True)]
+    einfach = re.compile(rf"(?<![{logik.BUCHSTABE}\-])({'|'.join(teile)})(?![{logik.BUCHSTABE}])")
+    baum = logik._ortsmuster(namen)
+    for n in namen:
+        for e in ("", "s", "er", "erin", "erinnen", "ern", "x", "-Süd", ".", " am See"):
+            for v in ("", "in ", "Neu-", "Neu"):
+                assert [m.group(1) for m in baum.finditer(v + n + e)] == [m.group(1) for m in einfach.finditer(v + n + e)], v + n + e
+    assert logik._ortsmuster([]) is None

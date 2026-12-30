@@ -97,12 +97,24 @@ def entfernung(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 # ------------------------------------------------------------------ Orte
 
 
+def _baum(namen: list[tuple[str, str]]) -> str:
+    """Namen (Rest, Endung) nach dem nächsten Buchstaben gruppiert: Es werden nur Namen geprüft, die so anfangen, nicht alle."""
+    if len(namen) == 1:
+        return re.escape(namen[0][0]) + namen[0][1]
+    gruppen: dict[str, list[tuple[str, str]]] = {}
+    for rest, endung in namen:
+        gruppen.setdefault(rest[:1], []).append((rest[1:], endung))
+    fertig = gruppen.pop("", [])  # hier zu Ende – kürzer als alle anderen, deshalb zuletzt
+    teile = [re.escape(z) + _baum(g) for z, g in gruppen.items()] + [endung for _, endung in fertig]
+    return teile[0] if len(teile) == 1 else f"(?:{'|'.join(teile)})"
+
+
 def _ortsmuster(namen: list[str]) -> re.Pattern[str] | None:
     """Alle Namen auf einmal, längste zuerst („Frankfurt am Main“ vor „Frankfurt“), auch „Frankfurter“ und „Frankfurts“."""
-    if not namen:
+    liste = [(n, r"(?:er(?:innen|in|n|s)?|s)?" if len(n) >= 4 else "") for n in sorted({n for n in namen if n}, key=len, reverse=True)]
+    if not liste:
         return None
-    teile = [re.escape(n) + (r"(?:er(?:innen|in|n|s)?|s)?" if len(n) >= 4 else "") for n in sorted(set(namen), key=len, reverse=True)]
-    return re.compile(rf"(?<![{BUCHSTABE}\-])({'|'.join(teile)})(?![{BUCHSTABE}])")
+    return re.compile(rf"(?<![{BUCHSTABE}\-])({_baum(liste)})(?![{BUCHSTABE}])")
 
 
 class Umkreis:

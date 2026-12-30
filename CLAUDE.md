@@ -6,7 +6,8 @@
   behält in Home Assistant Ordner, Domain und Karten-Adresse unverändert – dort heißt also nichts neu.
 - Jede Änderung an `custom_components/` bekommt eine neue Nummer `x.y.z` (Fehler → z, Funktion → y, Umstellung → x), gleich in `manifest.json`, `const.py` und `frontend/pebs-news-karte.js`.
 - Nach dem Push auf `main` legt die Action „Release“ Tag und Release an; die Commit-Texte werden die Release-Notes (Betreff „x.y.z: Was ist neu“). Tags und Releases nicht von Hand anlegen.
-- Installieren: auf das Release warten, im Marketplace `update_information` und `download`, dann Home Assistant neu starten (vorher prüfen, ob ein Update oder Backup läuft).
+- Installieren: auf das Release warten, im Marketplace `update_information` und `download`, dann den Neustart in die Neustart-Zentrale eintragen
+  (`pebs_logs_auswertung.neustart`, Regeln in der CLAUDE.md von peBs-ha-logs-auswertung) – nie selbst neu starten.
 
 ## Prüfen
 
@@ -17,6 +18,10 @@
 
 - `lesen.py`: Feeds und Artikelseiten auswerten, Bezahlartikel erkennen. Bezahlschranken nie umgehen, auch wenn der Text in den Seitendaten steht.
 - `logik.py`: Orte (`Umkreis`), Wortregeln (`einordnen`), Kategorien, doppelte Meldungen, `oeffentlich` (keine Abrufe ins Heimnetz).
+- Stillstand (seit 1.9.2, Anlass 30.12.2026: Die Messung in peBs Logs-Auswertung zeigte beim Suchlauf 1 und 3 Sekunden Stillstand in
+  `Umkreis.koennte`): `_ortsmuster` baut die Ortsnamen als Baum (`_baum`), nicht als flache Liste – Treffer gleich, rund 14-mal so
+  schnell (1.520 erfundene Namen, Test `test_ortsmuster_wie_eine_einfache_liste`). `kern._vorauswahl` prüft die Einträge eines Feeds im
+  Hintergrund. Was über alle Einträge, Orte oder Artikel rechnet, nie im Hauptablauf.
 - Kategorien: nach jeder Änderung an `KATEGORIEN` oder `kategorie()` `KATEGORIEN_STAND` hochzählen, dann ordnet `kern.py` gespeicherte Artikel beim Start neu ein.
 - Doppelte: `kern._suche_gleichen` vergleicht jeden neuen Artikel mit `artikel` und mit `gesehen` (verschwundene, 14 Tage gemerkt). Drei Regeln in `logik.py`: `gleiche_meldung` (fast gleicher Text oder Titel, bis 2 Tage), `gleiches_ereignis` (eigene Worte, bis 36 Stunden; Orte und Suchwörter zählen nicht als Beleg), `wiederholung` (neu datiert, ohne Zeitgrenze). Nach Änderungen daran `DOPPELTE_STAND` in `kern.py` hochzählen. `lesestand` hält „gelesen“ für Artikel, die nur wegen geänderter Wörter wegfielen.
 - `netz.py`: alle Abrufe. Eigene Kennung, `robots.txt`, Pausen je Anbieter; Weiterleitungen einzeln geprüft.
